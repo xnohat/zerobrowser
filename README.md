@@ -410,3 +410,9 @@ Thanh điều khiển hiện vài giây khi video bắt đầu, và hiện lại
 | Video báo "Cannot play this video" | xem `~/.local/share/zerobrowser/yt-dlp.log`, kiểm tra mạng và đã cài `node` chưa. Xoá file `~/.local/share/zerobrowser/ytdlp-updated` để buộc cập nhật yt-dlp |
 | Video không có tiếng | kiểm tra PulseAudio/PipeWire có đang chạy và âm lượng |
 | Mọi thứ chậm | máy thiếu RAM, xem con số ở góc trên bên phải |
+
+---
+
+## License
+
+MIT. See [LICENSE](LICENSE).

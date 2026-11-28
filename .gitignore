@@ -2,3 +2,4 @@
 src/*.o
 build/
 *.deb
+src/page.h

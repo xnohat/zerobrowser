@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>zerobrowser clipboard</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:12px;background:#111418;color:#e6e6e6;font:16px/1.4 system-ui,sans-serif;max-width:720px}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 12px}
+h1{font-size:18px;margin:0}
+h2{font-size:14px;margin:20px 0 8px;color:#9aa4b2;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+textarea,select{border-radius:10px;border:1px solid #2c333d;background:#1a1f26;color:inherit}
+textarea{width:100%;min-height:96px;padding:10px;font:15px/1.4 ui-monospace,monospace}
+select{font:inherit;font-size:14px;padding:6px 8px}
+button{font:inherit;padding:10px 14px;border-radius:10px;border:1px solid #2c333d;background:#222933;color:inherit}
+button.p{background:#2f6feb;border-color:#2f6feb;color:#fff}
+button.d{color:#ff8a8a}
+button:active{opacity:.6}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.it{border:1px solid #2c333d;border-radius:10px;padding:10px;margin-bottom:10px;background:#171b21}
+.it.cur{border-color:#2f6feb}
+.it pre{margin:0;white-space:pre-wrap;word-break:break-word;max-height:9.5em;overflow:auto;font:14px/1.35 ui-monospace,monospace}
+.meta{font-size:12px;color:#9aa4b2;margin-bottom:6px}
+#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#2f6feb;color:#fff;padding:8px 14px;border-radius:20px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%}
+#msg.on{opacity:1}
+.empty{color:#9aa4b2;padding:8px 0}
+</style></head><body>
+<header><h1>zerobrowser · clipboard</h1>
+<select id="lang" aria-label="Language">
+<option value="en">English</option><option value="vi">Tiếng Việt</option>
+<option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option>
+</select></header>
+<textarea id="t"></textarea>
+<div class="row">
+<button class="p" id="add"></button>
+<button id="type"></button>
+</div>
+<h2 id="h2"></h2>
+<div id="list"></div>
+<div id="msg"></div>
+<script>
+const I={
+en:{ph:'Type or paste text from this phone here…',add:'Send to clipboard',type:'Type into page',h2:'Clipboard on the device',
+ empty:'The clipboard is empty.',cur:'Current',prev:'preview',copy:'Copy to this phone',use:'Make current',del:'Delete',
+ copied:'Copied',blocked:'The browser blocked copying; select the text by hand',typed:'Typed into the page',sent:'Sent to the clipboard',
+ none:'Nothing to send',expired:'Link expired, scan the QR code again',offline:'Cannot reach the device',bytes:'bytes'},
+vi:{ph:'Nhập hoặc dán văn bản từ điện thoại vào đây…',add:'Gửi vào clipboard',type:'Gõ vào trang web',h2:'Clipboard trên thiết bị',
+ empty:'Clipboard đang trống.',cur:'Hiện tại',prev:'xem trước',copy:'Copy về máy này',use:'Đặt làm hiện tại',del:'Xóa',
+ copied:'Đã copy',blocked:'Trình duyệt chặn copy, hãy chọn văn bản thủ công',typed:'Đã gõ vào trang web',sent:'Đã gửi vào clipboard',
+ none:'Chưa có nội dung',expired:'Liên kết hết hạn, hãy quét lại mã QR',offline:'Không kết nối được thiết bị',bytes:'byte'},
+zh:{ph:'在此输入或粘贴手机上的文本…',add:'发送到剪贴板',type:'输入到网页',h2:'设备上的剪贴板',
+ empty:'剪贴板为空。',cur:'当前',prev:'预览',copy:'复制到本机',use:'设为当前',del:'删除',
+ copied:'已复制',blocked:'浏览器阻止了复制，请手动选择文本',typed:'已输入到网页',sent:'已发送到剪贴板',
+ none:'没有内容',expired:'链接已失效，请重新扫描二维码',offline:'无法连接设备',bytes:'字节'},
+ja:{ph:'ここにスマホのテキストを入力または貼り付け…',add:'クリップボードへ送信',type:'ページに入力',h2:'デバイスのクリップボード',
+ empty:'クリップボードは空です。',cur:'現在',prev:'プレビュー',copy:'このスマホにコピー',use:'現在の項目にする',del:'削除',
+ copied:'コピーしました',blocked:'ブラウザがコピーを拒否しました。手動で選択してください',typed:'ページに入力しました',sent:'クリップボードへ送信しました',
+ none:'内容がありません',expired:'リンクが無効です。QR コードを再スキャンしてください',offline:'デバイスに接続できません',bytes:'バイト'},
+ko:{ph:'여기에 휴대폰의 텍스트를 입력하거나 붙여넣으세요…',add:'클립보드로 보내기',type:'페이지에 입력',h2:'기기의 클립보드',
+ empty:'클립보드가 비어 있습니다.',cur:'현재',prev:'미리보기',copy:'이 휴대폰으로 복사',use:'현재 항목으로',del:'삭제',
+ copied:'복사됨',blocked:'브라우저가 복사를 차단했습니다. 직접 선택하세요',typed:'페이지에 입력됨',sent:'클립보드로 보냄',
+ none:'내용이 없습니다',expired:'링크가 만료되었습니다. QR 코드를 다시 스캔하세요',offline:'기기에 연결할 수 없습니다',bytes:'바이트'}};
+const T=new URLSearchParams(location.search).get('t')||'';
+const $=id=>document.getElementById(id);
+let items=[],last='',lang='en',picked=null,L=I.en;
+try{picked=localStorage.getItem('zt-lang')}catch(e){}
+function setLang(l){
+  lang=I[l]?l:'en';L=I[lang];document.documentElement.lang=lang;$('lang').value=lang;
+  $('t').placeholder=L.ph;$('add').textContent=L.add;$('type').textContent=L.type;$('h2').textContent=L.h2;render();
+}
+function say(s){const m=$('msg');m.textContent=s;m.classList.add('on');clearTimeout(say.h);say.h=setTimeout(()=>m.classList.remove('on'),1800)}
+function api(p,body){
+  return fetch(p+(p.includes('?')?'&':'?')+'t='+encodeURIComponent(T),
+    body===undefined?{}:{method:'POST',body:body,headers:{'Content-Type':'text/plain;charset=utf-8'}})
+    .then(r=>{if(!r.ok)throw new Error(r.status);return r});
+}
+function fail(e){say(e.message==='403'?L.expired:L.offline)}
+function copyText(s){
+  if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(s);
+  const a=document.createElement('textarea');a.value=s;a.style.position='fixed';a.style.opacity='0';
+  document.body.appendChild(a);a.focus();a.select();a.setSelectionRange(0,s.length);
+  const ok=document.execCommand('copy');a.remove();
+  return ok?Promise.resolve():Promise.reject(new Error('copy'));
+}
+function render(){
+  const B=$('list');B.textContent='';
+  if(!items.length){const e=document.createElement('div');e.className='empty';e.textContent=L.empty;B.appendChild(e);return}
+  items.forEach((it,i)=>{
+    const d=document.createElement('div');d.className='it'+(i?'':' cur');
+    const m=document.createElement('div');m.className='meta';
+    m.textContent=(i?'#'+it.id:L.cur)+' · '+it.len+' '+L.bytes+(it.trunc?' ('+L.prev+')':'');
+    const p=document.createElement('pre');p.textContent=it.text;
+    const r=document.createElement('div');r.className='row';
+    const b=(label,cls,fn)=>{const x=document.createElement('button');x.textContent=label;if(cls)x.className=cls;x.onclick=fn;r.appendChild(x)};
+    b(L.copy,'p',()=>{
+      const go=s=>copyText(s).then(()=>say(L.copied),()=>say(L.blocked));
+      if(!it.trunc)go(it.text);else api('/api/get?id='+it.id).then(r=>r.text()).then(go,fail);
+    });
+    b(L.type,'',()=>api('/api/type?id='+it.id,'').then(()=>say(L.typed),fail));
+    if(i)b(L.use,'',()=>api('/api/use?id='+it.id,'').then(load,fail));
+    b(L.del,'d',()=>api('/api/del?id='+it.id,'').then(load,fail));
+    d.append(m,p,r);B.appendChild(d);
+  });
+}
+function load(){
+  return api('/api/list').then(r=>r.text()).then(s=>{
+    if(s===last)return;last=s;const j=JSON.parse(s);items=j.items;
+    if(!picked&&j.lang!==lang)setLang(j.lang);else render();
+  }).catch(fail);
+}
+$('lang').onchange=e=>{picked=e.target.value;try{localStorage.setItem('zt-lang',picked)}catch(x){}setLang(picked)};
+$('add').onclick=()=>{const v=$('t').value;if(!v)return say(L.none);
+  api('/api/add',v).then(()=>{$('t').value='';say(L.sent);load()},fail)};
+$('type').onclick=()=>{const v=$('t').value;if(!v)return say(L.none);
+  api('/api/type',v).then(()=>say(L.typed),fail)};
+setLang(picked||'en');load();setInterval(()=>{if(!document.hidden)load()},3000);
+</script></body></html>

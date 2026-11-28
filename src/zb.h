@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define ZB_VERSION "0.1.4"
+#define ZB_VERSION "0.1.5"
 
 /* ---- fonts (fonts.c, shared with zeroterm) ---- */
 struct font {
@@ -94,6 +94,30 @@ void video_tick(void);
 void video_close(void);
 int video_is_url(const char *url);
 int video_available(void);
+
+/* ---- clipboard (clip.c, shared with zeroterm) ---- */
+#define CLIP_MAX (256 * 1024)
+#define CLIP_KEEP 30
+int clip_add(const char *data, int len);            /* new current entry */
+char *clip_get(int id, int *len);                   /* id 0 = current; malloc'd */
+int clip_list(int *ids, int max);                   /* newest first */
+int clip_del(int id);
+int clip_use(int id);                               /* promote to current */
+
+/* ---- QR (qr.c) ---- */
+int qr_encode(const char *text, uint8_t **m);       /* returns width, 0 on failure */
+
+/* ---- web clipboard server (http.c) ---- */
+extern int http_port;
+extern char http_token[12];
+extern long http_last_ms;
+int http_start(int port);
+void http_stop(void);
+int http_running(void);
+int http_url(char *buf, int n);                     /* 0 when there is no network */
+int http_fds(int *fds, short *events, int max);
+void http_handle(int fd, short revents);
+void http_type(const char *s, int n);               /* main.c: type into the page */
 
 /* ---- shared helpers (main.c) ---- */
 long now_ms(void);

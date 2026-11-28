@@ -148,11 +148,34 @@ In the address box: `Enter` go, `Shift+Enter` open in a new tab, Fn+F/X pick a s
 | `W` | close tab |
 | `Shift+U` | reopen the last closed tab |
 
+In the tab list (`E`): `Enter` open, `W` close, `N` new, `D` duplicate, `Shift+F` / `Shift+X` move the tab up / down.
+The menu (`M`) also has **Duplicate tab**, **Move tab left/right** and **Close other tabs**.
+
+#### Select, copy and paste
+
+| Key | Action |
+|---|---|
+| `V` | select mode: the pointer becomes a text cursor |
+| `V` or `Space` (in select mode) | mark where the selection starts; then move the pointer to extend it |
+| `W` / `P` / `A` (in select mode) | select the word / paragraph under the pointer / the whole page |
+| `Enter` or `Y` (in select mode) | copy. With nothing selected it copies the text block under the pointer |
+| `Ctrl+C` | copy the selected text (also inside text fields while typing) |
+| `Ctrl+V` or `Alt+V` | paste into the focused text field (also works in the address and find bars) |
+| `Alt+C` | clipboard history: `Enter` paste, `O` open as address (`Shift+O` new tab), `C` make current, `W` delete |
+| `Alt+Q` | web clipboard: shows a QR code for your phone |
+
+The menu also has **Copy link under pointer** and **Copy page URL**.
+
+The clipboard is **shared with zeroterm** (same store, `~/.local/share/zeroterm/clip`), so text copied in the browser can be pasted in the terminal with Alt+V and the other way round. `ztcopy` / `ztpaste` work with it too.
+
+**Web clipboard:** press `Alt+Q`, scan the QR code with a phone on the same Wi-Fi. The page lets you send text from the phone to the device clipboard, copy device clipboard entries to the phone, or **type straight into the focused field of the page** (handy for passwords and long links). `Esc` closes the QR screen and the server keeps running (`WEB` in the top bar); `X` on the QR screen or **Stop web clipboard** in the menu stops it. It stops by itself after 10 minutes without page activity. Port 8090 (8091-8099 if taken). Needs `libqrencode4` for the QR picture.
+
 #### View
 
 | Key | Action |
 |---|---|
 | `=` / `-` | zoom in (bigger text) / zoom out (more of the page) |
+| `Ctrl+0` | reset zoom |
 | `A` | full screen on/off |
 | `D` | desktop / mobile version of the site |
 | `M` (or Fn+H) | menu with every command and setting |
@@ -355,11 +378,34 @@ Trong ô địa chỉ: `Enter` để đi, `Shift+Enter` mở tab mới, Fn+F/X c
 | `W` | đóng tab |
 | `Shift+U` | mở lại tab vừa đóng |
 
+Trong danh sách tab (`E`): `Enter` mở, `W` đóng, `N` tab mới, `D` nhân bản, `Shift+F` / `Shift+X` dời tab lên / xuống.
+Menu (`M`) có thêm **Duplicate tab**, **Move tab left/right** và **Close other tabs** (đóng các tab khác).
+
+#### Chọn, copy và dán
+
+| Phím | Tác dụng |
+|---|---|
+| `V` | chế độ chọn: con trỏ thành con trỏ văn bản |
+| `V` hoặc `Space` (khi đang chọn) | đánh dấu điểm bắt đầu; di con trỏ để mở rộng vùng chọn |
+| `W` / `P` / `A` (khi đang chọn) | chọn từ / đoạn dưới con trỏ / cả trang |
+| `Enter` hoặc `Y` (khi đang chọn) | copy. Nếu chưa chọn gì thì copy khối chữ dưới con trỏ |
+| `Ctrl+C` | copy đoạn đang chọn (cả trong ô nhập khi đang gõ) |
+| `Ctrl+V` hoặc `Alt+V` | dán vào ô đang nhập (dùng được cả ở ô địa chỉ và ô tìm) |
+| `Alt+C` | lịch sử clipboard: `Enter` dán, `O` mở như địa chỉ (`Shift+O` tab mới), `C` đặt làm hiện tại, `W` xoá |
+| `Alt+Q` | web clipboard: hiện mã QR cho điện thoại |
+
+Menu còn có **Copy link under pointer** (copy link dưới con trỏ) và **Copy page URL** (copy địa chỉ trang).
+
+Clipboard **dùng chung với zeroterm** (cùng kho `~/.local/share/zeroterm/clip`): copy trong trình duyệt rồi Alt+V trong terminal, và ngược lại. `ztcopy` / `ztpaste` cũng dùng chung.
+
+**Web clipboard:** bấm `Alt+Q`, quét mã QR bằng điện thoại cùng mạng Wi-Fi. Trang web cho phép gửi chữ từ điện thoại vào clipboard của máy, copy các mục clipboard về điện thoại, hoặc **gõ thẳng vào ô đang nhập của trang** (tiện cho mật khẩu, link dài). `Esc` đóng màn hình QR, server vẫn chạy (chữ `WEB` trên thanh trên cùng); bấm `X` ở màn hình QR hoặc **Stop web clipboard** trong menu để tắt. Tự tắt sau 10 phút không dùng. Cổng 8090 (8091-8099 nếu bị chiếm). Cần `libqrencode4` để vẽ mã QR.
+
 #### Hiển thị
 
 | Phím | Tác dụng |
 |---|---|
 | `=` / `-` | phóng to (chữ to hơn) / thu nhỏ (thấy nhiều trang hơn) |
+| `Ctrl+0` | về mức zoom mặc định |
 | `A` | bật/tắt toàn màn hình |
 | `D` | chuyển bản web desktop / mobile |
 | `M` (hoặc Fn+H) | menu chứa mọi lệnh và cài đặt |

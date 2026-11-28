@@ -80,7 +80,7 @@ static int mem_avail_mb(void)
 }
 
 /* ------------------------------------------------------------------ state */
-enum { MODE_NAV, MODE_INSERT, MODE_HINT, MODE_URL, MODE_LIST, MODE_FIND, MODE_DIALOG };
+enum { MODE_NAV, MODE_INSERT, MODE_HINT, MODE_URL, MODE_LIST, MODE_FIND, MODE_DIALOG, MODE_SELECT, MODE_QR };
 static int mode = MODE_NAV;
 
 #define MAXTABS 24
@@ -100,7 +100,8 @@ static char closed_urls[8][2048];
 static int nclosed;
 
 /* settings */
-static int zoom_i = 3;
+#define ZOOM_DEFAULT 3
+static int zoom_i = ZOOM_DEFAULT;
 static const int zoom_w[] = {240, 280, 320, 360, 412, 480, 600, 800, 980, 1280};
 #define NZOOM (int)(sizeof zoom_w / sizeof zoom_w[0])
 static int fullscreen, max_live = 1, auto_video = 1, keybar = 1;
@@ -258,7 +259,7 @@ static void settings_load(void)
         char *v = strchr(line, '=');
         if (!v) continue;
         *v++ = 0;
-        if (!strcmp(line, "zoom")) { zoom_i = atoi(v); if (zoom_i < 0 || zoom_i >= NZOOM) zoom_i = 3; }
+        if (!strcmp(line, "zoom")) { zoom_i = atoi(v); if (zoom_i < 0 || zoom_i >= NZOOM) zoom_i = ZOOM_DEFAULT; }
         else if (!strcmp(line, "fullscreen")) fullscreen = atoi(v);
         else if (!strcmp(line, "max_live")) { max_live = atoi(v); if (max_live < 1) max_live = 1; if (max_live > 6) max_live = 6; }
         else if (!strcmp(line, "auto_video")) auto_video = atoi(v);
@@ -447,7 +448,7 @@ static void tab_activate(int i)
     if (changed) page_have = 0;
     if (t->live) { apply_metrics(t); screencast(t, 1); }
     else tab_wake(t);
-    if (mode == MODE_INSERT) mode = MODE_NAV;
+    if (mode == MODE_INSERT || mode == MODE_SELECT) mode = MODE_NAV;
     enforce_live_limit();
     if (changed) free_memory(0);
     session_save();
@@ -468,13 +469,17 @@ static int tab_new(const char *url, int activate)
     return i;
 }
 
+static void closed_push(const char *url)
+{
+    if (!*url || !strcmp(url, "about:blank")) return;
+    if (nclosed == 8) { memmove(closed_urls, closed_urls + 1, sizeof closed_urls[0] * 7); nclosed--; }
+    snprintf(closed_urls[nclosed++], sizeof closed_urls[0], "%s", url);
+}
+
 static void tab_close(int i)
 {
     if (i < 0 || i >= ntabs) return;
-    if (*tabs[i].url && strcmp(tabs[i].url, "about:blank")) {
-        if (nclosed == 8) { memmove(closed_urls, closed_urls + 1, sizeof closed_urls[0] * 7); nclosed--; }
-        snprintf(closed_urls[nclosed++], sizeof closed_urls[0], "%s", tabs[i].url);
-    }
+    closed_push(tabs[i].url);
     tab_discard(&tabs[i]);
     memmove(tabs + i, tabs + i + 1, (ntabs - i - 1) * sizeof tabs[0]);
     ntabs--;
@@ -484,6 +489,46 @@ static void tab_close(int i)
     int c = cur;
     cur = -1;
     tab_activate(c);
+}
+
+/* open a copy of the current tab right after it */
+static void tab_dup(void)
+{
+    struct tab *t = T();
+    if (!t) return;
+    int i = tab_new(t->url, 0), at = cur + 1;
+    if (i < 0) return;
+    struct tab tmp = tabs[i];
+    tmp.desktop = t->desktop; tmp.nojs = t->nojs;
+    snprintf(tmp.title, sizeof tmp.title, "%s", t->title);
+    memmove(tabs + at + 1, tabs + at, (i - at) * sizeof tabs[0]);
+    tabs[at] = tmp;
+    tab_activate(at);
+}
+
+/* swap tab i with its neighbour (dir -1 left, +1 right) */
+static int tab_move(int i, int dir)
+{
+    int j = i + dir;
+    if (i < 0 || i >= ntabs || j < 0 || j >= ntabs) return i;
+    struct tab tmp = tabs[i];
+    tabs[i] = tabs[j]; tabs[j] = tmp;
+    if (cur == i) cur = j; else if (cur == j) cur = i;
+    session_save();
+    dirty = 1;
+    return j;
+}
+
+static void tab_close_others(void)
+{
+    if (ntabs < 2) { ui_toast("Only one tab"); return; }
+    int n = ntabs - 1;
+    for (int i = 0; i < ntabs; i++)
+        if (i != cur) { closed_push(tabs[i].url); tab_discard(&tabs[i]); }
+    if (cur) tabs[0] = tabs[cur];
+    ntabs = 1; cur = 0;
+    session_save();
+    ui_toast("Closed %d other tab%s", n, n == 1 ? "" : "s");
 }
 
 static void navigate(const char *url)
@@ -723,6 +768,32 @@ static void line_set(struct line *l, const char *s)
     l->fresh = 1;
 }
 
+static void line_ins(struct line *l, const char *u, int n)
+{
+    if (l->fresh) { l->len = l->pos = 0; l->s[0] = 0; l->fresh = 0; }
+    if (l->len + n >= (int)sizeof l->s) return;
+    memmove(l->s + l->pos + n, l->s + l->pos, l->len - l->pos + 1);
+    memcpy(l->s + l->pos, u, n);
+    l->pos += n; l->len += n;
+}
+
+/* paste the first line of the clipboard */
+static void line_paste(struct line *l)
+{
+    int len;
+    char *d = clip_get(0, &len);
+    if (!d || !len) { free(d); ui_toast("Clipboard is empty"); return; }
+    char *p = d;
+    while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
+    int n = strcspn(p, "\r\n");
+    while (n > 0 && (p[n - 1] == ' ' || p[n - 1] == '\t')) n--;
+    if (n > (int)sizeof l->s - 1 - l->len) n = sizeof l->s - 1 - l->len;
+    while (n > 0 && (p[n] & 0xC0) == 0x80) n--;          /* whole UTF-8 chars */
+    for (int i = 0; i < n; i++) if (p[i] == '\t') p[i] = ' ';
+    line_ins(l, p, n);
+    free(d);
+}
+
 /* returns 1 if the key edited the line */
 static int line_key(struct line *l, struct keyev k)
 {
@@ -761,17 +832,15 @@ static int line_key(struct line *l, struct keyev k)
             if (c == 'u' || c == 'U') { l->len = l->pos = 0; l->s[0] = 0; }
             if (c == 'a' || c == 'A') l->pos = 0;
             if (c == 'e' || c == 'E') l->pos = l->len;
+            if (c == 'v' || c == 'V') line_paste(l);
+            if ((c == 'c' || c == 'C') && l->len && clip_add(l->s, l->len) == 0) ui_toast("Copied");
             return 1;
         }
-        if (l->fresh) { l->len = l->pos = 0; l->s[0] = 0; l->fresh = 0; }
         char u[4]; int n;
         if (c < 0x80) { u[0] = c; n = 1; }
         else if (c < 0x800) { u[0] = 0xC0 | c >> 6; u[1] = 0x80 | (c & 63); n = 2; }
         else { u[0] = 0xE0 | c >> 12; u[1] = 0x80 | (c >> 6 & 63); u[2] = 0x80 | (c & 63); n = 3; }
-        if (l->len + n >= (int)sizeof l->s) return 1;
-        memmove(l->s + l->pos + n, l->s + l->pos, l->len - l->pos + 1);
-        memcpy(l->s + l->pos, u, n);
-        l->pos += n; l->len += n;
+        line_ins(l, u, n);
         return 1;
     }
     return 0;
@@ -1042,11 +1111,237 @@ static void draw_dialog(void)
     fb_textn(F_TINY, x + 4, y + h - 11, x + w, !strcmp(dlg.type, "alert") ? "Enter OK" : "Enter/Y OK   Esc/N Cancel", C_YEL, 0x2945);
 }
 
+/* ------------------------------------------------------------------ clipboard
+ * One clipboard shared with zeroterm, ztcopy/ztpaste and the web page (clip.c).
+ * Text from the page is read with JavaScript; pasting uses Input.insertText so
+ * it works in any text field, even where the page blocks the paste event. */
+#define JS_VV "var v=window.visualViewport;if(v){x=x/v.scale+v.offsetLeft;y=y/v.scale+v.offsetTop;}"
+#define JS_CARET "function P(x,y){var r=document.caretRangeFromPoint(x,y);return r?[r.startContainer,r.startOffset]:null}"
+
+static int u8chars(const char *s, int n) { int c = 0; for (int i = 0; i < n; i++) if ((s[i] & 0xC0) != 0x80) c++; return c; }
+
+static void copy_buf(const char *s, int n)
+{
+    if (n <= 0) { ui_toast("Nothing to copy"); return; }
+    if (clip_add(s, n) == 0) ui_toast("Copied %d chars", u8chars(s, n));
+    else ui_toast("Could not save the clipboard");
+}
+
+static void on_copy(const char *msg, long what)
+{
+    const char *v = js_get(msg, "result.result.value");
+    char *b = malloc(CLIP_MAX + 1);
+    if (!b) return;
+    int n = js_str(v, b, CLIP_MAX + 1);
+    if (n > CLIP_MAX) n = CLIP_MAX;
+    while (n > 0 && (b[n - 1] == '\n' || b[n - 1] == ' ')) n--;
+    if (n > 0) copy_buf(b, n);
+    else ui_toast(what == 1 ? "No link here" : "Nothing selected - V to select text");
+    free(b);
+}
+
+/* selected text, also inside a focused input/textarea */
+static const char JS_GETSEL[] =
+    "(function(){var e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;"
+    "try{if(e&&(e.tagName=='TEXTAREA'||e.tagName=='INPUT')&&e.selectionEnd>e.selectionStart)"
+    "return e.value.substring(e.selectionStart,e.selectionEnd)}catch(x){}return String(getSelection())})()";
+
+static void copy_selection(void) { if (S()) eval(S(), on_copy, 0, JS_GETSEL); }
+
+static void copy_url(void)
+{
+    struct tab *t = T();
+    if (t && *t->url) copy_buf(t->url, strlen(t->url));
+}
+
+static void copy_link(void)
+{
+    if (!S()) return;
+    evalf(S(), on_copy, 1,
+          "(function(x,y){" JS_VV "var e=document.elementFromPoint(x,y);"
+          "while(e&&e.shadowRoot){var f=e.shadowRoot.elementFromPoint(x,y);if(!f||f===e)break;e=f;}"
+          "for(var n=e;n;n=n.parentElement||(n.getRootNode&&n.getRootNode().host)){"
+          "if(n.tagName=='A'&&n.href)return n.href;if((n.tagName=='IMG'||n.tagName=='VIDEO')&&n.currentSrc)return n.currentSrc;}"
+          "return ''})(%.1f,%.1f)", cssx(cx), cssy(cy));
+}
+
+/* type text into the focused field of the page */
+static void page_insert(const char *s, int n)
+{
+    const char *sess = S();
+    if (!sess || n <= 0) return;
+    char *t = strndup(s, n);
+    size_t cap = (size_t)n * 6 + 16;
+    char *b = malloc(cap);
+    if (t && b) {
+        js_esc(b, 0, cap, t);
+        cdp_call(sess, NULL, 0, "Input.insertText", "\"text\":%s", b);
+        ui_toast("Pasted %d chars", u8chars(s, n));
+    }
+    free(t); free(b);
+}
+
+static char *paste_buf;
+static int paste_len;
+static void on_paste_focus(const char *msg, long ctx)
+{
+    int v = (int)js_num(js_get(msg, "result.result.value"), 0);
+    if (v && paste_buf) {
+        page_insert(paste_buf, paste_len);
+        if (mode == MODE_NAV) mode = MODE_INSERT;
+    } else ui_toast("Click a text field first (I), then paste");
+    free(paste_buf); paste_buf = NULL;
+}
+
+/* paste only when a text field has focus, otherwise the text would vanish */
+static void paste_text(const char *s, int n)
+{
+    if (!S()) { ui_toast("No page"); return; }
+    if (n <= 0) { ui_toast("Clipboard is empty"); return; }
+    if (mode == MODE_INSERT) { page_insert(s, n); return; }
+    free(paste_buf);
+    paste_buf = malloc(n);
+    if (!paste_buf) return;
+    memcpy(paste_buf, s, n); paste_len = n;
+    eval(S(), on_paste_focus, 0, JS_FOCUS);
+}
+
+static void paste_clip(void)
+{
+    int len;
+    char *d = clip_get(0, &len);
+    paste_text(d ? d : "", d ? len : 0);
+    free(d);
+}
+
+void http_type(const char *s, int n) { paste_text(s, n); }
+
+/* clipboard history */
+static int clip_ids[CLIP_KEEP + 8];
+static int clip_act(int idx, struct keyev k);
+static void clips_show(void)
+{
+    int n = clip_list(clip_ids, CLIP_KEEP + 8);
+    list_open("Clipboard (newest = current)", n, clip_act, "Enter paste  O open  C make current  W/Del delete");
+    for (int i = 0; i < n; i++) {
+        int len;
+        char *d = clip_get(clip_ids[i], &len), pv[200], r[24];
+        int k = 0;
+        const char *p = d ? d : "";
+        for (; *p && k < (int)sizeof pv - 1; p++) {
+            char c = *p == '\n' || *p == '\t' || *p == '\r' ? ' ' : *p;
+            if (c == ' ' && (k == 0 || pv[k - 1] == ' ')) continue;
+            pv[k++] = c;
+        }
+        if ((*p & 0xC0) == 0x80) {                  /* cut inside a UTF-8 char */
+            while (k > 0 && (pv[k - 1] & 0xC0) == 0x80) k--;
+            if (k > 0) k--;
+        }
+        pv[k] = 0;
+        snprintf(r, sizeof r, "%s%d", i == 0 ? "* " : "", d ? u8chars(d, len) : 0);
+        list_add(*pv ? pv : "(blank)", r);
+        free(d);
+    }
+}
+
+static int clip_act(int idx, struct keyev k)
+{
+    int c = k.key, n = L.n, len;
+    if (idx >= n) return 0;
+    int id = clip_ids[idx];
+    if (c == '\r') {
+        char *d = clip_get(id, &len);
+        mode = MODE_NAV;
+        paste_text(d ? d : "", d ? len : 0);
+        free(d);
+        return 1;
+    }
+    if (c == 'o' || c == 'O') {
+        char *d = clip_get(id, &len), dest[4096];
+        if (!d) return 1;
+        char *p = d;
+        while (*p == ' ' || *p == '\n' || *p == '\t' || *p == '\r') p++;
+        p[strcspn(p, "\r\n")] = 0;
+        if (*p) {
+            resolve_input(p, dest, sizeof dest);
+            mode = MODE_NAV;
+            if (c == 'O') tab_new(dest, 1); else navigate(dest);
+        }
+        free(d);
+        return 1;
+    }
+    if (c == 'c' || c == ' ') { clip_use(id); clips_show(); ui_toast("Made current"); return 0; }
+    if (c == 'w' || c == K_DEL || c == 127) {
+        clip_del(id);
+        clips_show();
+        L.sel = idx < L.n ? idx : L.n - 1;
+        if (L.sel < 0) L.sel = 0;
+    }
+    return 0;
+}
+
+/* web clipboard: QR code with the page address */
+static uint8_t *qr_m;
+static int qr_n;
+static char qr_url[96];
+#define HTTP_IDLE_MS (10 * 60 * 1000)
+
+static void qr_show(void)
+{
+    if (!http_running() && http_start(8090) < 0) { ui_toast("Cannot start web server"); return; }
+    free(qr_m); qr_m = NULL; qr_n = 0;
+    if (http_url(qr_url, sizeof qr_url)) qr_n = qr_encode(qr_url, &qr_m);
+    else qr_url[0] = 0;
+    mode = MODE_QR;
+    dirty = 1;
+}
+
+static void web_stop(void) { if (http_running()) { http_stop(); ui_toast("Web clipboard off"); } else ui_toast("Web clipboard is not running"); }
+
+static void qr_key(struct keyev k)
+{
+    int c = k.key;
+    if (c == 'x' || c == 'X') { http_stop(); ui_toast("Web clipboard off"); }
+    else if (c != 27 && c != '\r' && c != 'q' && c != K_HELP) return;
+    mode = MODE_NAV;
+    dirty = 1;
+}
+
+static void draw_qr(void)
+{
+    const uint16_t bg = 0x10A2;
+    int tx = fb_h + 6, y = 4, cpl = (fb_w - tx - 2) / F_SM->w;
+    fb_fill(0, 0, fb_w, fb_h, bg);
+    if (!*qr_url) {
+        fb_textn(F_MD, 10, 50, fb_w, "No network", C_FG, bg);
+        fb_textn(F_SM, 10, 72, fb_w, "Connect to Wi-Fi first.  Esc: close", C_DIM, bg);
+        return;
+    }
+    if (qr_n) {
+        int sc = fb_h / (qr_n + 4), o = (fb_h - qr_n * sc) / 2;
+        fb_fill(0, 0, fb_h, fb_h, 0xFFFF);
+        for (int j = 0; j < qr_n; j++)
+            for (int i = 0; i < qr_n; i++)
+                if (qr_m[j * qr_n + i]) fb_fill(o + i * sc, o + j * sc, sc, sc, 0);
+    } else fb_textn(F_SM, 6, 6, fb_h, "libqrencode4 missing", C_RED, bg);
+    fb_textn(F_SM, tx, y, fb_w, "Web clipboard", C_ACC, bg);
+    y += 16;
+    char line[64];
+    for (int i = 0, len = strlen(qr_url); i < len; i += cpl, y += 12) {
+        snprintf(line, sizeof line, "%.*s", cpl, qr_url + i);
+        fb_textn(F_SM, tx, y, fb_w, line, C_FG, bg);
+    }
+    static const char *const hint[] = { "Scan with a phone on", "the same Wi-Fi.", "Shared with zeroterm.", "",
+                                        "Esc: close (stays on)", "X: stop web server" };
+    y = fb_h - 6 * 12 - 2;
+    for (int i = 0; i < 6; i++, y += 12) fb_textn(F_SM, tx, y, fb_w, hint[i], 0xAD75, bg);
+}
+
 /* ------------------------------------------------------------------ menus */
 static int tabs_act(int idx, struct keyev k);
 static void tabs_show(void)
 {
-    list_open("Tabs  (Enter open, X/Del close, N new)", ntabs, tabs_act, "Enter open  W/Del close  N new tab  Esc back");
+    list_open("Tabs", ntabs, tabs_act, "Enter open  W close  N new  D duplicate  Sh+F/X move");
     for (int i = 0; i < ntabs; i++) {
         char host[80], lab[400];
         host_of(tabs[i].url, host, sizeof host);
@@ -1069,6 +1364,13 @@ static int tabs_act(int idx, struct keyev k)
         return 0;
     }
     if (c == 'n') { mode = MODE_NAV; url_open(1); return 1; }
+    if (c == 'd') { tab_activate(idx); tab_dup(); return 1; }
+    if (c == 'F' || c == 'X') {
+        int j = tab_move(idx, c == 'F' ? -1 : 1);
+        tabs_show();
+        L.sel = j;
+        return 0;
+    }
     return 0;
 }
 
@@ -1227,6 +1529,7 @@ static void clear_data(void)
 }
 static void mem_now(void) { free_memory(1); ui_toast("Freed memory: %d MB available", mem_avail_mb()); }
 static void zoom_in(void) { set_zoom(zoom_i - 1); }
+static void zoom_reset(void) { set_zoom(ZOOM_DEFAULT); }
 static void zoom_out(void) { set_zoom(zoom_i + 1); }
 static void url_cur(void) { url_open(0); }
 static void url_new(void) { url_open(1); }
@@ -1235,15 +1538,25 @@ static void fwd1(void) { go_back(1); }
 static void reload0(void) { reload(0); }
 static void closecur(void) { tab_close(cur); }
 static void hints0(void) { hints_start(0); }
+static void next_tab(void) { if (ntabs > 1) tab_activate((cur + 1) % ntabs); else ui_toast("Only one tab"); }
+static void prev_tab(void) { if (ntabs > 1) tab_activate((cur + ntabs - 1) % ntabs); else ui_toast("Only one tab"); }
+static void tab_left(void) { tab_move(cur, -1); }
+static void tab_right(void) { tab_move(cur, 1); }
+static void sel_start(void);
 
 static const struct { const char *label, *key; void (*fn)(void); } menu[] = {
-    {"Open URL / search", "O", url_cur}, {"New tab", "T", url_new}, {"Tabs", "E", tabs_show},
-    {"Back", "Bksp", back0}, {"Forward", "Sh+Bksp", fwd1}, {"Reload", "R", reload0},
+    {"Open URL / search", "O", url_cur}, {"Back", "Bksp", back0}, {"Forward", "Sh+Bksp", fwd1}, {"Reload", "R", reload0},
     {"Click a link by letters", "Tab / G", hints0}, {"Find in page", "S", find_open},
+    {"New tab", "T", url_new}, {"Tabs", "E", tabs_show}, {"Next tab", "N", next_tab}, {"Previous tab", "P", prev_tab},
+    {"Duplicate tab", "", tab_dup}, {"Move tab left", "", tab_left}, {"Move tab right", "", tab_right},
+    {"Close tab", "W", closecur}, {"Close other tabs", "", tab_close_others}, {"Reopen closed tab", "Sh+U", reopen_closed},
+    {"Select text (mark + copy)", "V", sel_start}, {"Copy selected text", "Ctrl+C", copy_selection},
+    {"Copy link under pointer", "", copy_link}, {"Copy page URL", "", copy_url},
+    {"Paste into text field", "Ctrl+V", paste_clip}, {"Clipboard history", "Alt+C", clips_show},
+    {"Web clipboard (QR for phone)", "Alt+Q", qr_show}, {"Stop web clipboard", "", web_stop},
     {"Play video in native player", "Y", play_video},
-    {"Bookmark this page", "B", bookmark_toggle}, {"Bookmarks", "Sh+B", bookmarks_show},
-    {"History", "U", history_show}, {"Reopen closed tab", "Sh+U", reopen_closed}, {"Close tab", "W", closecur},
-    {"Zoom in (bigger text)", "=", zoom_in}, {"Zoom out (more page)", "-", zoom_out},
+    {"Bookmark this page", "B", bookmark_toggle}, {"Bookmarks", "Sh+B", bookmarks_show}, {"History", "U", history_show},
+    {"Zoom in (bigger text)", "=", zoom_in}, {"Zoom out (more page)", "-", zoom_out}, {"Reset zoom", "Ctrl+0", zoom_reset},
     {"Full screen on/off", "A", toggle_fullscreen}, {"Key help bar at bottom", "", toggle_keybar}, {"Desktop / mobile site", "D", toggle_desktop},
     {"JavaScript on/off (tab)", "J off", toggle_js}, {"YouTube native player on/off", "", toggle_autovideo},
     {"Live tabs kept in RAM", "", cycle_live}, {"Search engine", "", cycle_search}, {"Free memory now", "", mem_now}, {"Clear caches", "", clear_data},
@@ -1273,6 +1586,8 @@ static void menu_show(void)
         else if (menu[i].fn == toggle_autovideo) snprintf(r, sizeof r, "%s", auto_video ? "On" : "Off");
         else if (menu[i].fn == toggle_keybar) snprintf(r, sizeof r, "%s", keybar ? "On" : "Off");
         else if (menu[i].fn == toggle_fullscreen) snprintf(r, sizeof r, "%s  A", fullscreen ? "On" : "Off");
+        else if (menu[i].fn == qr_show) snprintf(r, sizeof r, "%sAlt+Q", http_running() ? "On  " : "");
+        else if (menu[i].fn == zoom_reset) snprintf(r, sizeof r, "%d%%  Ctrl+0", (int)(scale() * 100 + 0.5));
         else snprintf(r, sizeof r, "%s", menu[i].key);
         list_add(menu[i].label, r);
     }
@@ -1299,11 +1614,20 @@ static const char *const help_lines[] = {
     "Bksp back   Shift+Bksp forward   R reload",
     "E  tab list   N/P next/prev tab   1-9 tab #",
     "W  close tab  Shift+U reopen closed tab",
+    "Tab list: D duplicate, Shift+F/X move tab",
     "B  bookmark   Shift+B bookmarks   U history",
     "S  find in page (Enter next, Shift+Enter prev)",
-    "= / -  zoom in / out    A  full screen",
+    "= / -  zoom in / out  Ctrl+0 reset  A full screen",
     "D  desktop/mobile site  Y  play video natively",
     "M or Fn+H  menu         Q  quit",
+    "-- Select, copy, paste --",
+    "V  select mode: move pointer, V/Space mark,",
+    "   move to extend, W word, P paragraph, A all,",
+    "   Enter copy (no mark: text under pointer)",
+    "Ctrl+C copy selection   Ctrl+V / Alt+V paste",
+    "Alt+C clipboard history (Enter paste, O open)",
+    "Alt+Q web clipboard: QR for your phone",
+    "Ctrl+V also pastes in the URL and find bars",
     "-- Video player --",
     "Space pause  Z/C -10s/+10s  F/X +-60s  Esc exit",
 };
@@ -1408,14 +1732,103 @@ static void move_cursor(int dx, int dy, int fast)
     dirty = 1;
 }
 
+/* ------------------------------------------------------------------ select text
+ * The pointer becomes a text cursor. V marks where the selection starts, moving
+ * the pointer extends it (the page draws the highlight), Enter copies. */
+static int sel_mark;
+
+static void sel_start(void)
+{
+    if (!S()) return;
+    mode = MODE_SELECT; sel_mark = 0;
+    eval(S(), NULL, 0, "getSelection().removeAllRanges()");
+    ui_toast("SELECT: V mark start, move, Enter copy");
+    dirty = 1;
+}
+
+static void sel_set_anchor(void)
+{
+    evalf(S(), NULL, 0, "(function(x,y){" JS_VV JS_CARET "var p=P(x,y);window.__zbA=p;"
+          "if(p)getSelection().setBaseAndExtent(p[0],p[1],p[0],p[1]);})(%.1f,%.1f)", cssx(cx), cssy(cy));
+    sel_mark = 1;
+}
+
+static void sel_extend(void)
+{
+    if (mode != MODE_SELECT || !sel_mark || !S()) return;
+    evalf(S(), NULL, 0, "(function(x,y){" JS_VV JS_CARET "var a=window.__zbA,p=P(x,y);"
+          "if(a&&p)try{getSelection().setBaseAndExtent(a[0],a[1],p[0],p[1])}catch(e){}})(%.1f,%.1f)", cssx(cx), cssy(cy));
+}
+
+/* select the word / paragraph under the pointer; later moves extend from its start */
+static void sel_unit(const char *unit)
+{
+    evalf(S(), NULL, 0, "(function(x,y,u){" JS_VV JS_CARET "var p=P(x,y);if(!p)return;var s=getSelection();"
+          "s.setBaseAndExtent(p[0],p[1],p[0],p[1]);s.modify('move','backward',u=='word'?'word':'paragraphboundary');"
+          "s.modify('extend','forward',u=='word'?'word':'paragraphboundary');window.__zbA=[s.anchorNode,s.anchorOffset];})(%.1f,%.1f,'%s')",
+          cssx(cx), cssy(cy), unit);
+    sel_mark = 1;
+}
+
+static void sel_copy(void)
+{
+    /* nothing selected: copy the text block under the pointer */
+    evalf(S(), on_copy, 0, "(function(x,y){var t=String(getSelection());if(t.trim())return t;" JS_VV
+          "var e=document.elementFromPoint(x,y);"
+          "while(e&&e.parentElement&&getComputedStyle(e).display.indexOf('inline')==0)e=e.parentElement;"
+          "return e?(e.innerText||e.textContent||'').trim():''})(%.1f,%.1f)", cssx(cx), cssy(cy));
+    mode = MODE_NAV;
+    dirty = 1;
+}
+
+static void sel_key(struct keyev k)
+{
+    int c = k.key, sh = k.mods & M_SHIFT;
+    double ph = page_h() / scale();
+    if (c >= 'A' && c <= 'Z') { c += 32; sh = 1; }
+    if ((k.mods & M_CTRL) && c == 'c') { sel_copy(); return; }
+    switch (c) {
+    case 'f': case K_UP: move_cursor(0, -1, sh); break;
+    case 'x': case K_DOWN: move_cursor(0, 1, sh); break;
+    case 'z': case K_LEFT: move_cursor(-1, 0, sh); break;
+    case 'c': case K_RIGHT: move_cursor(1, 0, sh); break;
+    case 'j': wheel(0, ph * 0.25); move_pending = 1; break;
+    case 'k': wheel(0, -ph * 0.25); move_pending = 1; break;
+    case K_PGDN: wheel(0, ph * 0.85); move_pending = 1; break;
+    case K_PGUP: wheel(0, -ph * 0.85); move_pending = 1; break;
+    case 'v': case ' ':
+        if (sel_mark) { sel_mark = 0; eval(S(), NULL, 0, "getSelection().removeAllRanges()"); ui_toast("Mark cleared"); }
+        else { sel_set_anchor(); ui_toast("Marked - move to extend, Enter copy"); }
+        break;
+    case 'w': sel_unit("word"); break;
+    case 'p': sel_unit("paragraph"); break;
+    case 'a': eval(S(), NULL, 0, "getSelection().selectAllChildren(document.body)"); sel_mark = 0; break;
+    case '\r': case 'y': sel_copy(); break;
+    case 27: case 'q':
+        eval(S(), NULL, 0, "getSelection().removeAllRanges()");
+        mode = MODE_NAV;
+        break;
+    }
+    dirty = 1;
+}
+
 static void nav_key(struct keyev k)
 {
     int c = k.key, sh = k.mods & M_SHIFT;
     struct tab *t = T();
     double ph = page_h() / scale();
     if (c >= 'A' && c <= 'Z') { c += 32; sh = 1; }
+    if (k.mods & M_ALT) {
+        if (c == 'q') qr_show();
+        else if (c == 'v') paste_clip();
+        else if (c == 'c') clips_show();
+        return;
+    }
     if (k.mods & M_CTRL) {
         if (c == 'l') url_open(0);
+        else if (c == 'c') copy_selection();
+        else if (c == 'v') paste_clip();
+        else if (c == '0') zoom_reset();
         else if (c == 't') url_open(1);
         else if (c == 'w') tab_close(cur);
         else if (c == 'r') reload(1);
@@ -1465,7 +1878,7 @@ static void nav_key(struct keyev k)
     case 'm': case K_HELP: menu_show(); break;
     case '?': show_help(); break;
     case 'q': quit = 1; break;
-    case 'v': if (sh) toggle_js(); break;
+    case 'v': if (sh) toggle_js(); else sel_start(); break;
     default:
         if (c >= '1' && c <= '9' && c - '1' < ntabs) tab_activate(c - '1');
         else if (c == '0' && ntabs) tab_activate(ntabs - 1);
@@ -1482,6 +1895,9 @@ static void handle_key(struct keyev k)
     case MODE_INSERT:
         if (k.key == 27) { mode = MODE_NAV; dirty = 1; }
         else if (k.key == K_HELP) menu_show();
+        else if ((k.mods & (M_CTRL | M_ALT)) && (k.key == 'v' || k.key == 'V')) paste_clip();
+        else if ((k.mods & M_CTRL) && (k.key == 'c' || k.key == 'C')) copy_selection();
+        else if ((k.mods & M_CTRL) && (k.key == 'x' || k.key == 'X')) { copy_selection(); page_key(k); }
         else page_key(k);
         break;
     case MODE_HINT: hint_key(k); break;
@@ -1492,6 +1908,8 @@ static void handle_key(struct keyev k)
         break;
     case MODE_FIND: find_key(k); break;
     case MODE_DIALOG: dialog_key(k); break;
+    case MODE_SELECT: sel_key(k); break;
+    case MODE_QR: qr_key(k); break;
     }
 }
 
@@ -1663,8 +2081,9 @@ static const char *const ibeam[] = {
 
 static void draw_cursor(void)
 {
-    const char *const *bm = mode == MODE_INSERT ? ibeam : arrow;
-    int n = mode == MODE_INSERT ? 12 : 15, ox = mode == MODE_INSERT ? -3 : 0, oy = mode == MODE_INSERT ? -6 : 0;
+    int beam = mode == MODE_INSERT || mode == MODE_SELECT;
+    const char *const *bm = beam ? ibeam : arrow;
+    int n = beam ? 12 : 15, ox = beam ? -3 : 0, oy = beam ? -6 : 0;
     uint16_t fill = clk.active ? C_YEL : C_FG;
     for (int y = 0; y < n; y++)
         for (int x = 0; bm[y][x]; x++)
@@ -1684,17 +2103,17 @@ static void draw_bar(void)
     snprintf(left, sizeof left, "%d/%d", cur + 1, ntabs);
     int x = fb_textn(F_SM, 2, y, 60, left, C_ACC, C_BAR) + 4;
     /* right side: mode, load state, memory */
-    const char *badge = mode == MODE_INSERT ? "TYPE" : mode == MODE_HINT ? "HINT" : NULL;
+    const char *badge = mode == MODE_INSERT ? "TYPE" : mode == MODE_HINT ? "HINT" : mode == MODE_SELECT ? (sel_mark ? "MARK" : "SEL") : NULL;
     static const char spin[] = "|/-\\";
     int sticky = input_sticky();
-    snprintf(right, sizeof right, "%s%s%s%s%dM",
+    snprintf(right, sizeof right, "%s%s%s%s%s%dM", http_running() ? "WEB " : "",
              sticky & 0x11 ? "SH " : "", sticky & 0x22 ? "CT " : "", sticky & 0x44 ? "AL " : "",
              t && (t->loading || t->attaching) ? (char[]){spin[(now_ms() / 200) % 4], ' ', 0} : "", memmb);
     int rw = text_width(F_SM, right);
     int bw = badge ? text_width(F_SM, badge) + 6 : 0;
     fb_textn(F_SM, fb_w - rw - 2, y, fb_w, right, memmb >= 0 && memmb < 60 ? C_RED : C_DIM, C_BAR);
     if (badge) {
-        fb_fill(fb_w - rw - bw - 4, y + 1, bw - 2, 10, mode == MODE_INSERT ? C_GRN : C_YEL);
+        fb_fill(fb_w - rw - bw - 4, y + 1, bw - 2, 10, mode == MODE_INSERT ? C_GRN : mode == MODE_SELECT ? C_ACC : C_YEL);
         fb_textn(F_SM, fb_w - rw - bw - 2, y, fb_w, badge, 0x0000, TRANSPARENT);
     }
     int xmax = fb_w - rw - bw - 6;
@@ -1719,6 +2138,8 @@ static void draw_keybar(void)
     if (mode == MODE_INSERT) spec = "Enter:@rsend Esc:done_typing Fn+arrows:move_in_text";
     else if (mode == MODE_HINT) spec = "a-z:type_the_letters_on_a_yellow_tag Bksp:undo Esc:cancel";
     else if (mode == MODE_DIALOG) spec = "Enter:OK Esc:cancel";
+    else if (mode == MODE_SELECT) spec = sel_mark ? "FXZC:extend Enter:copy V:unmark J/K:@s Esc:cancel"
+                                                  : "FXZC:@m V:mark W:word P:para A:all Enter:copy Esc";
     else if (t && video_is_url(t->url) && video_available())
         spec = "FXZC:@m Enter:@cclick Y:@pplay_video O:@f Bksp:@b M:@=menu";
     else spec = "FXZC:@m Enter:@cclick J/K:@s Tab:links O:@f Bksp:@b M:@=menu";
@@ -1732,6 +2153,7 @@ static void render(void)
     int py = page_y(), ph = page_h();
     if (mode == MODE_URL) draw_url();
     else if (mode == MODE_LIST) draw_list();
+    else if (mode == MODE_QR) draw_qr();
     else {
         if (page_have) fb_blit(0, py, fb_w, ph, pagebuf, fb_w);
         else {
@@ -1786,7 +2208,7 @@ static void tabs_detach_all(int crashed)
     }
     pending_creates = 0;
     clk.active = 0; focus_check_at = 0;
-    if (mode == MODE_HINT || mode == MODE_INSERT || mode == MODE_DIALOG) mode = MODE_NAV;
+    if (mode == MODE_HINT || mode == MODE_INSERT || mode == MODE_DIALOG || mode == MODE_SELECT) mode = MODE_NAV;
     page_have = 0;
 }
 
@@ -1884,7 +2306,7 @@ int main(int argc, char **argv)
     long next_reap = now_ms() + 60000;
 
     while (!quit && !got_sig) {
-        struct pollfd pf[16];
+        struct pollfd pf[32];
         int ifd[8], nin = input_fds(ifd, 8), n = 0;
         for (int i = 0; i < nin; i++) { pf[n].fd = ifd[i]; pf[n].events = POLLIN; n++; }
         int cdpi = n;
@@ -1892,6 +2314,10 @@ int main(int argc, char **argv)
         int vfd[4]; short vev[4];
         int nv = video_fds(vfd, vev, 4), vbase = n;
         for (int i = 0; i < nv; i++) { pf[n].fd = vfd[i]; pf[n].events = vev[i]; n++; }
+        if (http_running() && mode != MODE_QR && now_ms() - http_last_ms > HTTP_IDLE_MS) { http_stop(); dirty = 1; }
+        int hfd[12]; short hev[12];
+        int nh = http_fds(hfd, hev, 12), hbase = n;
+        for (int i = 0; i < nh; i++) { pf[n].fd = hfd[i]; pf[n].events = hev[i]; n++; }
 
         long now = now_ms();
         long to = 1000;
@@ -1932,6 +2358,7 @@ int main(int argc, char **argv)
                 }
             }
             for (int i = 0; i < nv; i++) if (pf[vbase + i].revents) video_handle(pf[vbase + i].fd);
+            for (int i = 0; i < nh; i++) if (pf[hbase + i].revents) http_handle(pf[hbase + i].fd, pf[hbase + i].revents);
         }
         struct keyev rk;
         if (input_repeat(&rk)) handle_key(rk);
@@ -1956,6 +2383,7 @@ int main(int argc, char **argv)
         if (move_pending && now - last_move_sent >= 40) {
             move_pending = 0; last_move_sent = now;
             mouse_ev("mouseMoved", cx, cy, 0);
+            sel_extend();
         }
         if (now >= next_status) {
             next_status = now + 1000;
@@ -1979,6 +2407,7 @@ int main(int argc, char **argv)
     }
 
     session_save();
+    http_stop();
     video_close();
     cdp_stop();
     fb_fill(0, 0, fb_w, fb_h, 0);

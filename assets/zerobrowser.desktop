@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=ZeroBrowser
+Exec=/usr/share/APPLaunch/bin/zerobrowser
+Icon=share/images/zerobrowser.png
+Terminal=false
+Type=Application

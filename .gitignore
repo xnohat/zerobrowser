@@ -1,0 +1,4 @@
+/zerobrowser
+src/*.o
+build/
+*.deb

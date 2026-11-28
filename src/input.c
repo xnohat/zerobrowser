@@ -1,0 +1,236 @@
+/* evdev keyboard reader.
+ *
+ * The built-in tca8418c keyboard resolves its Fn and Sym layers in the driver:
+ * Fn+F arrives as KEY_UP, Sym+N arrives as code 92 which means '/'. So for that
+ * device the vendor symbol table is consulted before the US layout. Any other
+ * keyboard (USB, Bluetooth) is decoded as plain US.
+ *
+ * Shift/Ctrl/Alt are tracked here. Tapping one of them alone latches it for the
+ * next key; tapping again locks it; a third tap releases it.
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/inotify.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#include "zb.h"
+
+#define KEYMAP_FILE "/usr/share/keymaps/tca8418_keypad_m5stack_keymap.map"
+#define REPEAT_DELAY 400
+#define REPEAT_RATE 45
+#define REPEAT_MAX 10000    /* safety stop if a release event is lost */
+
+struct dev { int fd, builtin, kernel_repeat; unsigned held; char path[40]; };
+static struct dev devs[6];
+static int ndev, ino = -1;
+static uint8_t symmap[128];
+static int sticky[3];           /* shift, ctrl, alt: 0 off, 1 next key, 2 locked */
+static int tap = -1;            /* modifier pressed with nothing typed since */
+static struct { int on, key, mods; long due, start; } rep;
+
+static const struct { uint8_t code; char ch; const char *name; } symdef[] = {
+    {26, '!', "exclam"}, {27, '@', "at"}, {39, '#', "numbersign"}, {40, '$', "dollar"},
+    {41, '%', "percent"}, {43, '^', "asciicircum"}, {51, '&', "ampersand"}, {52, '*', "asterisk"},
+    {53, '(', "parenleft"}, {94, ')', "parenright"}, {55, '~', "asciitilde"}, {69, '`', "grave"},
+    {70, '_', "underscore"}, {71, '-', "minus"}, {72, '+', "plus"}, {73, '=', "equal"},
+    {74, '[', "bracketleft"}, {75, ']', "bracketright"}, {76, '{', "braceleft"}, {77, '}', "braceright"},
+    {79, ';', "semicolon"}, {80, ':', "colon"}, {81, '\'', "apostrophe"}, {82, '"', "quotedbl"},
+    {83, '<', "less"}, {85, '>', "greater"}, {86, '\\', "backslash"}, {89, '|', "bar"},
+    {90, ',', "comma"}, {91, '.', "period"}, {92, '/', "slash"}, {93, '?', "question"},
+};
+#define NSYM (int)(sizeof symdef / sizeof symdef[0])
+
+/* US layout, indexed by event code 0..57 */
+static const char us_lo[58] = "\0\0" "1234567890-=" "\0\0" "qwertyuiop[]" "\0\0"
+                              "asdfghjkl;'`" "\0" "\\" "zxcvbnm,./" "\0" "*" "\0" " ";
+static const char us_hi[58] = "\0\0" "!@#$%^&*()_+" "\0\0" "QWERTYUIOP{}" "\0\0"
+                              "ASDFGHJKL:\"~" "\0" "|" "ZXCVBNM<>?" "\0" "*" "\0" " ";
+
+static void load_symmap(void)
+{
+    char line[160], name[32];
+    int code;
+    for (int i = 0; i < NSYM; i++) symmap[symdef[i].code] = symdef[i].ch;
+    FILE *f = fopen(KEYMAP_FILE, "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, " keycode %d = %31s", &code, name) == 2 && code > 0 && code < 128)
+            for (int i = 0; i < NSYM; i++)
+                if (!strcmp(name, symdef[i].name)) symmap[code] = symdef[i].ch;
+    fclose(f);
+}
+
+static void add_dev(const char *path, int force_builtin)
+{
+    unsigned long bits[(KEY_MAX + 1) / (8 * sizeof(long)) + 1] = {0};
+    char name[64] = "";
+    if (ndev >= (int)(sizeof devs / sizeof devs[0])) return;
+    for (int i = 0; i < ndev; i++) if (!strcmp(devs[i].path, path)) return;
+    int fd = open(path, (force_builtin ? O_RDWR : O_RDONLY) | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return;
+    if (!force_builtin) {
+#define HAS(k) (bits[(k) / (8 * sizeof(long))] >> ((k) % (8 * sizeof(long))) & 1)
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) < 0 || !HAS(KEY_Q) || !HAS(KEY_ENTER)) {
+            close(fd);
+            return;
+        }
+        ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
+    }
+    struct dev *d = &devs[ndev++];
+    memset(d, 0, sizeof *d);
+    d->fd = fd;
+    d->builtin = force_builtin || strstr(name, "tca8418") != NULL;
+    snprintf(d->path, sizeof d->path, "%s", path);
+}
+
+void input_rescan(void)
+{
+    char p[40];
+    for (int i = 0; i < 32; i++) {
+        snprintf(p, sizeof p, "/dev/input/event%d", i);
+        add_dev(p, 0);
+    }
+}
+
+void input_init(const char *extra)
+{
+    load_symmap();
+    if (extra) add_dev(extra, 1);       /* test hook: raw input_event stream */
+    else {
+        input_rescan();
+        ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (ino >= 0) inotify_add_watch(ino, "/dev/input", IN_CREATE | IN_ATTRIB);
+    }
+}
+
+int input_fds(int *fds, int max)
+{
+    int n = 0;
+    for (int i = 0; i < ndev && n < max; i++) fds[n++] = devs[i].fd;
+    if (ino >= 0 && n < max) fds[n++] = ino;
+    return n;
+}
+
+int input_sticky(void)
+{
+    int r = 0;
+    for (int i = 0; i < 3; i++) if (sticky[i]) r |= (1 << i) << (sticky[i] == 2 ? 4 : 0);
+    return r;
+}
+
+static int modbit(int code)   /* index into held bits, -1 if not a modifier */
+{
+    switch (code) {
+    case KEY_LEFTSHIFT: return 0; case KEY_RIGHTSHIFT: return 1;
+    case KEY_LEFTCTRL: return 2;  case KEY_RIGHTCTRL: return 3;
+    case KEY_LEFTALT: return 4;   case KEY_RIGHTALT: return 5;
+    }
+    return -1;
+}
+
+static int decode(struct dev *d, int code, int shift)
+{
+    if (d->builtin && code < 128 && symmap[code]) return symmap[code];
+    switch (code) {
+    case KEY_ESC: return 27;
+    case KEY_ENTER: case KEY_KPENTER: return '\r';
+    case KEY_BACKSPACE: return 127;
+    case KEY_TAB: return '\t';
+    case KEY_UP: return K_UP; case KEY_DOWN: return K_DOWN;
+    case KEY_LEFT: return K_LEFT; case KEY_RIGHT: return K_RIGHT;
+    case KEY_HOME: return K_HOME; case KEY_END: return K_END;
+    case KEY_PAGEUP: return K_PGUP; case KEY_PAGEDOWN: return K_PGDN;
+    case KEY_INSERT: return K_INS; case KEY_DELETE: return K_DEL;
+    case KEY_F11: return K_F1 + 10; case KEY_F12: return K_F1 + 11;
+    case KEY_HELP: return K_HELP; case KEY_SYSRQ: return K_SHOT;
+    case KEY_BRIGHTNESSUP: return K_BRUP; case KEY_BRIGHTNESSDOWN: return K_BRDN;
+    case KEY_VOLUMEUP: return K_VOLUP; case KEY_VOLUMEDOWN: return K_VOLDN;
+    case KEY_MUTE: return K_MUTE;
+    }
+    if (code >= KEY_F1 && code <= KEY_F10) return K_F1 + (code - KEY_F1);
+    if (code < 58) return shift ? us_hi[code] : us_lo[code];
+    return K_NONE;
+}
+
+static void drop_dev(struct dev *d)
+{
+    close(d->fd);
+    *d = devs[--ndev];
+    rep.on = 0;
+    tap = -1;
+}
+
+int input_read(int fd, struct keyev *out, int max)
+{
+    struct input_event ev[16];
+    int n = 0;
+    if (fd == ino) {
+        char junk[512];
+        while (read(ino, junk, sizeof junk) > 0) {}
+        input_rescan();
+        return 0;
+    }
+    struct dev *d = NULL;
+    for (int i = 0; i < ndev; i++) if (devs[i].fd == fd) d = &devs[i];
+    if (!d) return 0;
+    for (;;) {
+        ssize_t r = read(fd, ev, sizeof ev);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && errno == EAGAIN) break;
+        if (r <= 0) { drop_dev(d); break; }
+        for (unsigned i = 0; i < r / sizeof ev[0]; i++) {
+            if (ev[i].type == EV_SYN && ev[i].code == SYN_DROPPED) {
+                d->held = 0; rep.on = 0; tap = -1;   /* state unknown: start clean */
+                continue;
+            }
+            if (ev[i].type != EV_KEY) continue;
+            int code = ev[i].code, val = ev[i].value, mb = modbit(code);
+            if (mb >= 0) {
+                if (val == 1) { d->held |= 1u << mb; tap = mb / 2; }
+                else if (val == 0) {
+                    d->held &= ~(1u << mb);
+                    if (tap == mb / 2) sticky[tap] = (sticky[tap] + 1) % 3;
+                    tap = -1;
+                }
+                continue;
+            }
+            if (val == 0) { rep.on = 0; continue; }
+            if (val == 2) { d->kernel_repeat = 1; rep.on = 0; }
+            tap = -1;
+            int mods = 0;
+            for (int m = 0; m < 3; m++)
+                if ((d->held >> (m * 2) & 3) || sticky[m]) mods |= 1 << m;
+            int key = decode(d, code, mods & M_SHIFT);
+            if (key == K_NONE) continue;
+            for (int m = 0; m < 3; m++) if (sticky[m] == 1) sticky[m] = 0;
+            if (n < max) { out[n].key = key; out[n].mods = mods; n++; }
+            if (val == 1 && !d->kernel_repeat && key != K_HELP && key != K_MUTE && key != K_SHOT) {
+                rep.on = 1; rep.key = key; rep.mods = mods;
+                rep.start = now_ms(); rep.due = rep.start + REPEAT_DELAY;
+            }
+        }
+    }
+    return n;
+}
+
+int input_repeat_due(void)
+{
+    if (!rep.on) return -1;
+    long d = rep.due - now_ms();
+    return d < 0 ? 0 : (int)d;
+}
+
+int input_repeat(struct keyev *out)
+{
+    long now = now_ms();
+    if (!rep.on || now < rep.due) return 0;
+    if (now - rep.start > REPEAT_MAX) { rep.on = 0; return 0; }
+    rep.due = now + REPEAT_RATE;
+    out->key = rep.key; out->mods = rep.mods;
+    return 1;
+}

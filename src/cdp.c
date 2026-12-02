@@ -50,6 +50,11 @@ int cdp_start(const char *profile, int vw, int vh)
     snprintf(ws, sizeof ws, "--window-size=%d,%d", vw, vh);
     snprintf(ua, sizeof ua, "--user-agent=Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36");
+    /* ZB_CDP_PORT: also expose DevTools on 127.0.0.1:PORT for external tools
+     * (tools/zbctl.py). Off by default: any local process could drive the page. */
+    char dbg[48] = "--no-sandbox";
+    const char *port = getenv("ZB_CDP_PORT");
+    if (port && atoi(port) > 0) snprintf(dbg, sizeof dbg, "--remote-debugging-port=%d", atoi(port));
     const char *bin = getenv("ZB_CHROME");
     if (!bin) bin = "/usr/lib/chromium/chromium-headless-shell";
     pid = fork();
@@ -66,7 +71,7 @@ int cdp_start(const char *profile, int vw, int vh)
         if (o >= 0) { if (write(o, "1000", 4)) {} close(o); }
         signal(SIGPIPE, SIG_DFL);
         const char *extra = getenv("ZB_CHROME_FLAGS");
-        execl(bin, bin, extra && *extra ? extra : "--no-sandbox", "--remote-debugging-pipe", "--no-sandbox", "--no-zygote", ud, ws, ua, rules,
+        execl(bin, bin, extra && *extra ? extra : "--no-sandbox", "--remote-debugging-pipe", dbg, "--no-zygote", ud, ws, ua, rules,
               "--in-process-gpu", "--disable-gpu", "--renderer-process-limit=1", "--process-per-site",
               "--enable-low-end-device-mode", "--num-raster-threads=1", "--hide-scrollbars",
               "--disable-features=site-per-process,IsolateOrigins,Translate,OptimizationHints,MediaRouter,"

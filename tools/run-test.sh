@@ -5,12 +5,17 @@
 #   usage: run-test.sh [-t SECONDS] [URL]
 LIFE=300
 [ "$1" = -t ] && { LIFE=$2; shift 2; }
+#   ZB_SCREEN=1: draw on the real screen (keyboard still works) instead of /tmp/zbfb
+#   ZB_CDP_PORT: DevTools port for tools/zbctl.py (default 9222)
 pkill -x zerobrowser; pkill -f "chromium-headless-[s]hell"; sleep 0.5
-rm -f /tmp/zbin; mkfifo /tmp/zbin
-export ZB_FB=/tmp/zbfb ZB_INPUT=/tmp/zbin ZB_CHROME_LOG=/tmp/zbchrome.log
+rm -f /tmp/zbin /tmp/zerobrowser-cdp; mkfifo /tmp/zbin
+export ZB_INPUT=/tmp/zbin ZB_CHROME_LOG=/tmp/zbchrome.log ZB_CDP_PORT=${ZB_CDP_PORT:-9222}
+[ "$ZB_SCREEN" = 1 ] || export ZB_FB=/tmp/zbfb
 export XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-/home/pi/.cache/zbtest/cfg} XDG_DATA_HOME=${XDG_DATA_HOME:-/home/pi/.cache/zbtest/data}
 cd "$(dirname "$0")/.."
-./zerobrowser "$@" > /tmp/zb.out 2>&1 &
+# the repo build when run from the source tree, the installed one otherwise
+BIN=./zerobrowser; [ -x "$BIN" ] || BIN=zerobrowser
+$BIN "$@" > /tmp/zb.out 2>&1 &
 PID=$!
 swap0=$(awk '/SwapFree/{print $2}' /proc/meminfo)
 maj0=$(awk '/^pswpin/{print $2}' /proc/vmstat); hot=0

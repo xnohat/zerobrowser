@@ -2608,7 +2608,17 @@ int main(int argc, char **argv)
     next_status = now_ms() + 2000;
     long next_reap = now_ms() + 60000;
 
+    /* with ZB_CDP_PORT, publish the active tab's targetId so external CDP
+     * clients drive the tab on screen, not a frozen background one */
+    const char *cdp_port = getenv("ZB_CDP_PORT");
+    char active_tid[48] = "";
+
     while (!quit && !got_sig) {
+        if (cdp_port && strcmp(T() ? T()->tid : "", active_tid)) {
+            snprintf(active_tid, sizeof active_tid, "%s", T() ? T()->tid : "");
+            FILE *af = fopen("/tmp/zerobrowser-cdp", "w");
+            if (af) { fprintf(af, "%s %s\n", cdp_port, active_tid); fclose(af); }
+        }
         struct pollfd pf[32];
         int ifd[8], nin = input_fds(ifd, 8), n = 0;
         for (int i = 0; i < nin; i++) { pf[n].fd = ifd[i]; pf[n].events = POLLIN; n++; }

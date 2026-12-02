@@ -247,12 +247,14 @@ The control bar appears for a few seconds when the video starts, and again whene
 | `ZB_CHROME`, `ZB_CHROME_FLAGS`, `ZB_CHROME_LOG` | Chromium binary, extra flags, log file |
 | `ZB_YTDLP` | use this yt-dlp binary and turn off auto-update |
 | `ZB_HWDEC=0` | never try the hardware H.264 decoder |
+| `ZB_CDP_PORT` | also open Chromium DevTools on `127.0.0.1:PORT` and write the active tab to `/tmp/zerobrowser-cdp`. Off by default: any local program could control the page. |
 
 ### 9. Development
 
 - `src/main.c`: UI, tabs, keys. `src/cdp.c`: Chromium DevTools pipe. `src/video.c`: video player. `src/fb.c`: drawing. `src/input.c`: keyboard.
 - `tools/run-test.sh [-t SECONDS] [URL]` runs the browser off-screen with a fake framebuffer (`/tmp/zbfb`) and FIFO keyboard (`/tmp/zbin`). A watchdog kills it before the device runs out of memory.
 - `tools/zbtest.py keys '<keys>'` sends keys. `tools/zbtest.py shot out.png` takes a screenshot.
+- `tools/zbctl.py` lets scripts (or Claude Code) start the browser and control it: `start [--screen] [URL]`, `stop`, `shot`, `keys`, plus CDP commands on the tab on screen (`goto`, `text`, `eval`, `click`, `type`, `pageshot`, `cdp`). Run it with no arguments for help.
 - `make deb` builds the Debian package. The version is `ZB_VERSION` in `src/zb.h`.
 
 ---

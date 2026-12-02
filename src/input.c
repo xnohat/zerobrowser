@@ -19,13 +19,14 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include "zb.h"
+#include "vnkeys.h"
 
 #define KEYMAP_FILE "/usr/share/keymaps/tca8418_keypad_m5stack_keymap.map"
 #define REPEAT_DELAY 400
 #define REPEAT_RATE 45
 #define REPEAT_MAX 10000    /* safety stop if a release event is lost */
 
-struct dev { int fd, builtin, kernel_repeat; unsigned held; char path[40]; };
+struct dev { int fd, builtin, kernel_repeat, vnimed; unsigned held; char path[40]; struct vnk_dec vk; };
 static struct dev devs[6];
 static int ndev, ino = -1;
 static uint8_t symmap[128];
@@ -85,6 +86,7 @@ static void add_dev(const char *path, int force_builtin)
     memset(d, 0, sizeof *d);
     d->fd = fd;
     d->builtin = force_builtin || strstr(name, "tca8418") != NULL;
+    d->vnimed = strstr(name, VNK_DEV_NAME) != NULL;
     snprintf(d->path, sizeof d->path, "%s", path);
 }
 
@@ -114,6 +116,12 @@ int input_fds(int *fds, int max)
     for (int i = 0; i < ndev && n < max; i++) fds[n++] = devs[i].fd;
     if (ino >= 0 && n < max) fds[n++] = ino;
     return n;
+}
+
+int input_vnimed(void)
+{
+    for (int i = 0; i < ndev; i++) if (devs[i].vnimed) return 1;
+    return 0;
 }
 
 int input_sticky(void)
@@ -190,6 +198,20 @@ int input_read(int fd, struct keyev *out, int max)
             }
             if (ev[i].type != EV_KEY) continue;
             int code = ev[i].code, val = ev[i].value, mb = modbit(code);
+            if (vnk_code(code)) {       /* text or state from vnimed */
+                unsigned cp;
+                int r = val == 1 ? vnk_feed(&d->vk, code, &cp) : 0;
+                if (!r) continue;
+                tap = -1;
+                rep.on = 0;
+                for (int m = 0; m < 3; m++) if (sticky[m] == 1) sticky[m] = 0;
+                if (n < max) {
+                    out[n].key = r == 2 ? (int)(K_VNOFF + (cp - VNK_OFF)) : (int)cp;
+                    out[n].mods = 0;
+                    n++;
+                }
+                continue;
+            }
             if (mb >= 0) {
                 if (val == 1) { d->held |= 1u << mb; tap = mb / 2; }
                 else if (val == 0) {

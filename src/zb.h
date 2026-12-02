@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define ZB_VERSION "0.1.7"
+#define ZB_VERSION "0.1.8"
 
 /* ---- fonts (fonts.c, shared with zeroterm) ---- */
 struct font {
@@ -42,7 +42,8 @@ const char *utf8_next(const char *s, uint32_t *cp);
 /* ---- keyboard (input.c, shared with zeroterm) ---- */
 enum {
     K_NONE = 0, K_UP = 0x10000, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN,
-    K_INS, K_DEL, K_F1, K_F12 = K_F1 + 11, K_HELP, K_SHOT, K_BRUP, K_BRDN, K_VOLUP, K_VOLDN, K_MUTE
+    K_INS, K_DEL, K_F1, K_F12 = K_F1 + 11, K_HELP, K_SHOT, K_BRUP, K_BRDN, K_VOLUP, K_VOLDN, K_MUTE,
+    K_VNOFF, K_VNTELEX, K_VNVNI    /* vnimed state changes */
 };
 enum { M_SHIFT = 1, M_CTRL = 2, M_ALT = 4 };
 struct keyev { int key; int mods; };
@@ -53,6 +54,7 @@ int input_repeat_due(void);
 int input_repeat(struct keyev *out);
 void input_rescan(void);
 int input_sticky(void);
+int input_vnimed(void);                 /* the system-wide input method (vnimed) is running */
 
 /* ---- tiny JSON (json.c) ---- */
 const char *js_skip(const char *p);

@@ -178,6 +178,17 @@ The menu also has **Copy link under pointer** and **Copy page URL**.
 
 The clipboard is **shared with zeroterm** (same store, `~/.local/share/zeroterm/clip`), so text copied in the browser can be pasted in the terminal with Alt+V and the other way round. `ztcopy` / `ztpaste` work with it too.
 
+### Vietnamese typing
+
+zerobrowser has the same built-in Vietnamese input as zeroterm (Telex and VNI). It works in page text fields, the address bar and the find bar.
+
+| Key | Action |
+|---|---|
+| `Alt+Z` | Vietnamese input on / off (a red `VN` / `VNI` pill shows in the top bar) |
+| `Alt+K` | switch Telex ↔ VNI (turns it on) |
+
+Telex: `aa` â, `aw` ă, `ee` ê, `oo` ô, `ow` ơ, `uw` / `w` ư, `uow` ươ, `dd` đ; tones `s f r x j`, `z` removes. VNI: `6` â ê ô, `7` ơ ư, `8` ă, `9` đ; tones `1`–`5`, `0` removes. The choice is saved in `settings` (`ime=`, `vn=`). In a page the word is fixed up with Backspace key events followed by `Input.insertText`. The engine is `src/vnime.c`, shared with zeroterm.
+
 **Web clipboard:** press `Alt+Q`, scan the QR code with a phone on the same Wi-Fi. The page lets you send text from the phone to the device clipboard, copy device clipboard entries to the phone, or **type straight into the focused field of the page** (handy for passwords and long links).
 It can also **send files** (tap to choose, or drag and drop them onto the page from a computer, up to 1 GB each). Files are saved in `~/Downloads`. **Send to device** also attaches them to a page that is waiting for a file (the phone page says so); **Drop on page at pointer** drops them on the page under the pointer. The **Downloads on the device** list lets you save any file from `~/Downloads` (for example something the browser just downloaded) to the phone. `Esc` closes the QR screen and the server keeps running (`WEB` in the top bar); `X` on the QR screen or **Stop web clipboard** in the menu stops it. It stops by itself after 10 minutes without page activity. Port 8090 (8091-8099 if taken). Needs `libqrencode4` for the QR picture.
 
@@ -420,6 +431,17 @@ Menu (`M`) có thêm **Duplicate tab**, **Move tab left/right** và **Close othe
 Menu còn có **Copy link under pointer** (copy link dưới con trỏ) và **Copy page URL** (copy địa chỉ trang).
 
 Clipboard **dùng chung với zeroterm** (cùng kho `~/.local/share/zeroterm/clip`): copy trong trình duyệt rồi Alt+V trong terminal, và ngược lại. `ztcopy` / `ztpaste` cũng dùng chung.
+
+### Gõ tiếng Việt
+
+zerobrowser có sẵn bộ gõ tiếng Việt giống zeroterm (Telex và VNI), dùng được trong ô nhập của trang, ô địa chỉ và ô tìm.
+
+| Phím | Tác dụng |
+|---|---|
+| `Alt+Z` | bật / tắt gõ tiếng Việt (thanh trên hiện ô đỏ `VN` / `VNI`) |
+| `Alt+K` | đổi Telex ↔ VNI (đồng thời bật) |
+
+Telex: `aa` â, `aw` ă, `ee` ê, `oo` ô, `ow` ơ, `uw` / `w` ư, `uow` ươ, `dd` đ; dấu `s f r x j`, `z` xoá dấu. VNI: `6` â ê ô, `7` ơ ư, `8` ă, `9` đ; dấu `1`–`5`, `0` xoá dấu. Lựa chọn lưu trong `settings` (`ime=`, `vn=`). Trên trang web, bộ gõ sửa chữ bằng phím Backspace rồi `Input.insertText`. Engine là `src/vnime.c`, dùng chung với zeroterm.
 
 **Web clipboard:** bấm `Alt+Q`, quét mã QR bằng điện thoại cùng mạng Wi-Fi. Trang web cho phép gửi chữ từ điện thoại vào clipboard của máy, copy các mục clipboard về điện thoại, hoặc **gõ thẳng vào ô đang nhập của trang** (tiện cho mật khẩu, link dài).
 Trang cũng **gửi được tệp** (chạm để chọn, hoặc kéo thả tệp vào trang từ máy tính, tối đa 1 GB mỗi tệp). Tệp được lưu vào `~/Downloads`. **Gửi lên thiết bị** còn tự đính kèm vào trang đang chờ tệp (trang trên điện thoại có báo); **Thả vào trang tại con trỏ** thả tệp vào trang ngay dưới con trỏ. Danh sách **Tệp đã tải trên thiết bị** cho phép lưu bất kỳ tệp nào trong `~/Downloads` (ví dụ tệp trình duyệt vừa tải) về điện thoại. `Esc` đóng màn hình QR, server vẫn chạy (chữ `WEB` trên thanh trên cùng); bấm `X` ở màn hình QR hoặc **Stop web clipboard** trong menu để tắt. Tự tắt sau 10 phút không dùng. Cổng 8090 (8091-8099 nếu bị chiếm). Cần `libqrencode4` để vẽ mã QR.

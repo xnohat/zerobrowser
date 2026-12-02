@@ -1,6 +1,6 @@
 # zerobrowser — notes for Claude Code
 
-To run and control the browser yourself, use `tools/zbctl.py` (installed as `/usr/bin/zbctl` by the deb; the user-level skill `~/.claude/skills/zerobrowser` teaches other projects to use it) (run it with no arguments for the full command list):
+To run and control the browser yourself, use `tools/zbctl.py` (installed as `/usr/bin/zbctl` by the deb) (run it with no arguments for the full command list):
 
 ```
 tools/zbctl.py start [--screen] [URL]   # off-screen by default; --screen draws on the real LCD

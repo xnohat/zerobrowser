@@ -3,7 +3,7 @@
 
   zbtest.py shot OUT.png            convert the fake framebuffer to PNG
   zbtest.py keys 'text' ...         send keys; tokens: <enter> <esc> <tab> <bs> <up> <down>
-                                    <left> <right> <space> <S-x> (shift) <F1>, plain text otherwise
+                                    <left> <right> <space> <S-x> (shift) <A-x> (alt) <F1>, plain text otherwise
 
 Run the browser with ZB_FB=/tmp/zbfb ZB_INPUT=/tmp/zbin (a FIFO).
 """
@@ -32,13 +32,17 @@ def ev(f, code, val):
     f.write(struct.pack('llHHi', int(t), int((t % 1) * 1e6), 0, 0, 0))
 
 
-def tap(f, code, shift=False):
+def tap(f, code, shift=False, alt=False):
+    if alt:
+        ev(f, 56, 1)
     if shift:
         ev(f, 42, 1)
     ev(f, code, 1)
     ev(f, code, 0)
     if shift:
         ev(f, 42, 0)
+    if alt:
+        ev(f, 56, 0)
     f.flush()
     time.sleep(0.06)
 
@@ -54,11 +58,14 @@ def keys(args):
                     if tok.startswith('wait'):
                         time.sleep(float(tok[4:] or 1))
                         continue
+                    alt = tok.startswith('A-')
+                    if alt:
+                        tok = tok[2:]
                     shift = tok.startswith('S-')
                     if shift:
                         tok = tok[2:]
-                    code = KEY.get(tok) or LETTERS.get(tok.lower()) or DIG.get(tok)
-                    tap(f, code, shift)
+                    code = KEY.get(tok) or LETTERS.get(tok.lower()) or DIG.get(tok) or SYM.get(tok)
+                    tap(f, code, shift, alt)
                     continue
                 c = a[i]
                 i += 1

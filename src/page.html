@@ -24,6 +24,17 @@ button:active{opacity:.6}
 #msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#2f6feb;color:#fff;padding:8px 14px;border-radius:20px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%}
 #msg.on{opacity:1}
 .empty{color:#9aa4b2;padding:8px 0}
+.dl{display:flex;align-items:center;gap:10px;border:1px solid #2c333d;border-radius:10px;padding:8px 10px;margin-bottom:8px;background:#171b21}
+.dl div{flex:1;min-width:0;word-break:break-all}
+.dl a{flex:none;text-decoration:none;color:#fff;background:#2f6feb;border-radius:10px;padding:8px 12px;font-size:14px}
+#dz{border:2px dashed #2c333d;border-radius:10px;padding:14px;text-align:center;color:#9aa4b2;cursor:pointer}
+#dz.on{border-color:#2f6feb;color:#e6e6e6;background:#18202c}
+#fl{margin:8px 0 0;padding:0;list-style:none;font-size:14px}
+#fl li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;word-break:break-all}
+#fl li span:last-child{color:#9aa4b2;white-space:nowrap}
+#wait{display:none;background:#2f6feb;color:#fff;border-radius:10px;padding:10px;margin-bottom:8px}
+progress{width:100%;margin-top:8px}
+body.drag::after{content:'';position:fixed;inset:0;border:4px dashed #2f6feb;pointer-events:none}
 </style></head><body>
 <header><h1>zerobrowser · clipboard</h1>
 <select id="lang" aria-label="Language">
@@ -35,38 +46,58 @@ button:active{opacity:.6}
 <button class="p" id="add"></button>
 <button id="type"></button>
 </div>
+<h2 id="hf"></h2>
+<div id="wait"></div>
+<input type="file" id="fi" multiple hidden>
+<div id="dz" tabindex="0"></div>
+<ul id="fl"></ul>
+<progress id="pg" max="1" value="0" hidden></progress>
+<div class="row">
+<button class="p" id="fsend"></button>
+<button id="fdrop"></button>
+</div>
 <h2 id="h2"></h2>
 <div id="list"></div>
+<h2 id="hd"></h2>
+<div id="dl"></div>
 <div id="msg"></div>
 <script>
 const I={
-en:{ph:'Type or paste text from this phone here…',add:'Send to clipboard',type:'Type into page',h2:'Clipboard on the device',
+en:{dlh:'Downloads on the device',dlempty:'No files in ~/Downloads yet.',save:'Save to this phone',files:'Files',dz:'Tap to choose files, or drag and drop them here',fsend:'Send to device',fdrop:'Drop on page at pointer',wait:'The page on the device is waiting for a file: choose it here and tap Send.',nofile:'Choose a file first',up:'Uploading',saved:'Saved to ~/Downloads on the device',attached:'Attached to the page',dropped:'Dropped on the page',big:'File too large (max 1 GB)',disk:'Upload failed',
+ ph:'Type or paste text from this phone here…',add:'Send to clipboard',type:'Type into page',h2:'Clipboard on the device',
  empty:'The clipboard is empty.',cur:'Current',prev:'preview',copy:'Copy to this phone',use:'Make current',del:'Delete',
  copied:'Copied',blocked:'The browser blocked copying; select the text by hand',typed:'Typed into the page',sent:'Sent to the clipboard',
  none:'Nothing to send',expired:'Link expired, scan the QR code again',offline:'Cannot reach the device',bytes:'bytes'},
-vi:{ph:'Nhập hoặc dán văn bản từ điện thoại vào đây…',add:'Gửi vào clipboard',type:'Gõ vào trang web',h2:'Clipboard trên thiết bị',
+vi:{dlh:'Tệp đã tải trên thiết bị',dlempty:'Chưa có tệp nào trong ~/Downloads.',save:'Lưu về máy này',files:'Tệp',dz:'Chạm để chọn tệp, hoặc kéo thả tệp vào đây',fsend:'Gửi lên thiết bị',fdrop:'Thả vào trang tại con trỏ',wait:'Trang web trên thiết bị đang chờ tệp: chọn tệp ở đây rồi bấm Gửi.',nofile:'Hãy chọn tệp trước',up:'Đang tải lên',saved:'Đã lưu vào ~/Downloads trên thiết bị',attached:'Đã đính kèm vào trang',dropped:'Đã thả vào trang',big:'Tệp quá lớn (tối đa 1 GB)',disk:'Tải lên thất bại',
+ ph:'Nhập hoặc dán văn bản từ điện thoại vào đây…',add:'Gửi vào clipboard',type:'Gõ vào trang web',h2:'Clipboard trên thiết bị',
  empty:'Clipboard đang trống.',cur:'Hiện tại',prev:'xem trước',copy:'Copy về máy này',use:'Đặt làm hiện tại',del:'Xóa',
  copied:'Đã copy',blocked:'Trình duyệt chặn copy, hãy chọn văn bản thủ công',typed:'Đã gõ vào trang web',sent:'Đã gửi vào clipboard',
  none:'Chưa có nội dung',expired:'Liên kết hết hạn, hãy quét lại mã QR',offline:'Không kết nối được thiết bị',bytes:'byte'},
-zh:{ph:'在此输入或粘贴手机上的文本…',add:'发送到剪贴板',type:'输入到网页',h2:'设备上的剪贴板',
+zh:{dlh:'设备上的下载',dlempty:'~/Downloads 中还没有文件。',save:'保存到本机',files:'文件',dz:'点按选择文件，或将文件拖放到这里',fsend:'发送到设备',fdrop:'拖放到指针处的网页',wait:'设备上的网页正在等待文件：在此选择后点“发送”。',nofile:'请先选择文件',up:'正在上传',saved:'已保存到设备的 ~/Downloads',attached:'已附加到网页',dropped:'已拖放到网页',big:'文件太大（最大 1 GB）',disk:'上传失败',
+ ph:'在此输入或粘贴手机上的文本…',add:'发送到剪贴板',type:'输入到网页',h2:'设备上的剪贴板',
  empty:'剪贴板为空。',cur:'当前',prev:'预览',copy:'复制到本机',use:'设为当前',del:'删除',
  copied:'已复制',blocked:'浏览器阻止了复制，请手动选择文本',typed:'已输入到网页',sent:'已发送到剪贴板',
  none:'没有内容',expired:'链接已失效，请重新扫描二维码',offline:'无法连接设备',bytes:'字节'},
-ja:{ph:'ここにスマホのテキストを入力または貼り付け…',add:'クリップボードへ送信',type:'ページに入力',h2:'デバイスのクリップボード',
+ja:{dlh:'デバイスのダウンロード',dlempty:'~/Downloads にファイルはまだありません。',save:'このスマホに保存',files:'ファイル',dz:'タップしてファイルを選択、またはここにドラッグ＆ドロップ',fsend:'デバイスへ送信',fdrop:'ポインター位置のページにドロップ',wait:'デバイスのページがファイルを待っています。ここで選んで送信してください。',nofile:'先にファイルを選択してください',up:'アップロード中',saved:'デバイスの ~/Downloads に保存しました',attached:'ページに添付しました',dropped:'ページにドロップしました',big:'ファイルが大きすぎます（最大 1 GB）',disk:'アップロードに失敗しました',
+ ph:'ここにスマホのテキストを入力または貼り付け…',add:'クリップボードへ送信',type:'ページに入力',h2:'デバイスのクリップボード',
  empty:'クリップボードは空です。',cur:'現在',prev:'プレビュー',copy:'このスマホにコピー',use:'現在の項目にする',del:'削除',
  copied:'コピーしました',blocked:'ブラウザがコピーを拒否しました。手動で選択してください',typed:'ページに入力しました',sent:'クリップボードへ送信しました',
  none:'内容がありません',expired:'リンクが無効です。QR コードを再スキャンしてください',offline:'デバイスに接続できません',bytes:'バイト'},
-ko:{ph:'여기에 휴대폰의 텍스트를 입력하거나 붙여넣으세요…',add:'클립보드로 보내기',type:'페이지에 입력',h2:'기기의 클립보드',
+ko:{dlh:'기기의 다운로드',dlempty:'~/Downloads에 아직 파일이 없습니다.',save:'이 휴대폰에 저장',files:'파일',dz:'눌러서 파일을 선택하거나 여기로 끌어다 놓으세요',fsend:'기기로 보내기',fdrop:'포인터 위치의 페이지에 놓기',wait:'기기의 페이지가 파일을 기다리고 있습니다. 여기서 선택하고 보내기를 누르세요.',nofile:'먼저 파일을 선택하세요',up:'업로드 중',saved:'기기의 ~/Downloads에 저장됨',attached:'페이지에 첨부됨',dropped:'페이지에 놓음',big:'파일이 너무 큽니다 (최대 1 GB)',disk:'업로드 실패',
+ ph:'여기에 휴대폰의 텍스트를 입력하거나 붙여넣으세요…',add:'클립보드로 보내기',type:'페이지에 입력',h2:'기기의 클립보드',
  empty:'클립보드가 비어 있습니다.',cur:'현재',prev:'미리보기',copy:'이 휴대폰으로 복사',use:'현재 항목으로',del:'삭제',
  copied:'복사됨',blocked:'브라우저가 복사를 차단했습니다. 직접 선택하세요',typed:'페이지에 입력됨',sent:'클립보드로 보냄',
  none:'내용이 없습니다',expired:'링크가 만료되었습니다. QR 코드를 다시 스캔하세요',offline:'기기에 연결할 수 없습니다',bytes:'바이트'}};
 const T=new URLSearchParams(location.search).get('t')||'';
 const $=id=>document.getElementById(id);
-let items=[],last='',lang='en',picked=null,L=I.en;
+let items=[],last='',lang='en',picked=null,L=I.en,files=[],chooser=false,busy=false,dls=[],lastDl='';
 try{picked=localStorage.getItem('zt-lang')}catch(e){}
 function setLang(l){
   lang=I[l]?l:'en';L=I[lang];document.documentElement.lang=lang;$('lang').value=lang;
-  $('t').placeholder=L.ph;$('add').textContent=L.add;$('type').textContent=L.type;$('h2').textContent=L.h2;render();
+  $('t').placeholder=L.ph;$('add').textContent=L.add;$('type').textContent=L.type;$('h2').textContent=L.h2;
+  $('hf').textContent=L.files;$('dz').textContent=L.dz;$('fsend').textContent=L.fsend;$('fdrop').textContent=L.fdrop;$('wait').textContent=L.wait;
+  render();renderFiles();renderDl();
+  $('hd').textContent=L.dlh;
 }
 function say(s){const m=$('msg');m.textContent=s;m.classList.add('on');clearTimeout(say.h);say.h=setTimeout(()=>m.classList.remove('on'),1800)}
 function api(p,body){
@@ -105,6 +136,7 @@ function render(){
 function load(){
   return api('/api/list').then(r=>r.text()).then(s=>{
     if(s===last)return;last=s;const j=JSON.parse(s);items=j.items;
+    chooser=!!j.chooser;$('wait').style.display=chooser?'block':'none';
     if(!picked&&j.lang!==lang)setLang(j.lang);else render();
   }).catch(fail);
 }
@@ -113,5 +145,63 @@ $('add').onclick=()=>{const v=$('t').value;if(!v)return say(L.none);
   api('/api/add',v).then(()=>{$('t').value='';say(L.sent);load()},fail)};
 $('type').onclick=()=>{const v=$('t').value;if(!v)return say(L.none);
   api('/api/type',v).then(()=>say(L.typed),fail)};
-setLang(picked||'en');load();setInterval(()=>{if(!document.hidden)load()},3000);
+function renderDl(){
+  const B=$('dl');B.textContent='';
+  if(!dls.length){const e=document.createElement('div');e.className='empty';e.textContent=L.dlempty;B.appendChild(e);return}
+  dls.forEach(f=>{
+    const d=document.createElement('div');d.className='dl';
+    const t=document.createElement('div'),m=document.createElement('div');m.className='meta';
+    m.textContent=size(f.size)+' · '+new Date(f.mtime*1000).toLocaleString(lang);
+    t.append(document.createTextNode(f.name),m);
+    const a=document.createElement('a');a.textContent=L.save;a.download=f.name;
+    a.href='/api/dl/get?name='+encodeURIComponent(f.name)+'&t='+encodeURIComponent(T);
+    d.append(t,a);B.appendChild(d);
+  });
+}
+function loadDl(){
+  return api('/api/dl/list').then(r=>r.text()).then(s=>{if(s===lastDl)return;lastDl=s;dls=JSON.parse(s).files;renderDl()}).catch(()=>{});
+}
+function size(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(0)+' KB':(n/1048576).toFixed(1)+' MB'}
+function renderFiles(){
+  const U=$('fl');U.textContent='';
+  files.forEach(f=>{const li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('span');
+    a.textContent=f.name;b.textContent=size(f.size);li.append(a,b);U.appendChild(li)});
+}
+function pick(list){if(busy)return;files=[...list].slice(0,32);renderFiles()}
+function upOne(f,done,total){
+  return new Promise((ok,no)=>{
+    const x=new XMLHttpRequest();
+    x.open('POST','/api/upload?name='+encodeURIComponent(f.name)+'&t='+encodeURIComponent(T));
+    x.upload.onprogress=e=>{if(total)$('pg').value=(done+e.loaded)/total};
+    x.onload=()=>{if(x.status==200)ok(JSON.parse(x.responseText).name);else no(new Error(x.status))};
+    x.onerror=()=>no(new Error('net'));
+    x.send(f);
+  });
+}
+async function sendFiles(act){
+  if(busy)return;if(!files.length)return say(L.nofile);
+  if(files.some(f=>f.size>1073741824))return say(L.big);
+  busy=true;const total=files.reduce((a,f)=>a+f.size,0)||1,names=[];let done=0;
+  $('pg').hidden=false;$('pg').value=0;say(L.up+'…');
+  try{
+    for(const f of files){names.push(await upOne(f,done,total));done+=f.size}
+    const r=await api('/api/files?act='+act,names.join('\n')).then(r=>r.text());
+    say(r.startsWith('attached')?L.attached:r.startsWith('dropped')?L.dropped:L.saved);
+    files=[];renderFiles();$('fi').value='';load();loadDl();
+  }catch(e){say(e.message==='403'?L.expired:e.message==='413'?L.big:e.message==='net'?L.offline:L.disk)}
+  busy=false;$('pg').hidden=true;
+}
+$('dz').onclick=()=>$('fi').click();
+$('dz').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('fi').click()}};
+$('fi').onchange=e=>pick(e.target.files);
+$('fsend').onclick=()=>sendFiles('attach');
+$('fdrop').onclick=()=>sendFiles('drop');
+const hasFiles=e=>e.dataTransfer&&[...e.dataTransfer.types].includes('Files');
+let dragN=0;
+document.addEventListener('dragenter',e=>{if(!hasFiles(e))return;e.preventDefault();dragN++;document.body.classList.add('drag');$('dz').classList.add('on')});
+document.addEventListener('dragover',e=>{if(hasFiles(e))e.preventDefault()});
+document.addEventListener('dragleave',e=>{if(!hasFiles(e))return;if(--dragN<=0){dragN=0;document.body.classList.remove('drag');$('dz').classList.remove('on')}});
+document.addEventListener('drop',e=>{if(!hasFiles(e))return;e.preventDefault();dragN=0;
+  document.body.classList.remove('drag');$('dz').classList.remove('on');pick(e.dataTransfer.files)});
+setLang(picked||'en');load();loadDl();setInterval(()=>{if(!document.hidden){load();loadDl()}},3000);
 </script></body></html>

@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define ZB_VERSION "0.1.5"
+#define ZB_VERSION "0.1.6"
 
 /* ---- fonts (fonts.c, shared with zeroterm) ---- */
 struct font {
@@ -118,6 +118,10 @@ int http_url(char *buf, int n);                     /* 0 when there is no networ
 int http_fds(int *fds, short *events, int max);
 void http_handle(int fd, short revents);
 void http_type(const char *s, int n);               /* main.c: type into the page */
+/* main.c: files uploaded from the phone; 1 attached to the page's file input,
+ * 2 dropped onto the page, 0 only saved */
+int http_files(int drop, const char *const *paths, int n);
+int http_chooser(void);                             /* main.c: a page waits for a file */
 
 /* ---- shared helpers (main.c) ---- */
 long now_ms(void);
@@ -125,6 +129,7 @@ void ui_toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void ui_redraw_all(void);
 const char *zb_cfgdir(void);
 const char *zb_datadir(void);
+const char *zb_dldir(void);                         /* ~/Downloads */
 extern const struct font *F_SM, *F_MD, *F_TINY;
 
 /* palette */

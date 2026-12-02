@@ -102,8 +102,18 @@ The key help bar can be turned off in the menu (**M** → *Key help bar at botto
 | `Shift+Enter` | open the link under the pointer in a new tab |
 | `I` | click and start typing into the field (search boxes, forms) |
 | `Esc` | stop typing / close a list / stop loading |
+| `Alt+D` | drag and drop: hold the button down, move the pointer, `Enter` drop, `Esc` cancel |
+| `Alt+U` | pick a file and drop it on the page where the pointer is |
 
 Pushing the pointer against the edge of the screen keeps scrolling the page.
+
+**Drag and drop** works for sliders, maps, sortable lists and normal HTML drag-and-drop. The top bar shows **DRAG**; the pointer turns blue once the page has started a real drag.
+
+#### Uploading files
+
+When a page asks for a file (an "Upload" / "Choose file" button), a file list opens instead of a dialog, starting in `~/Downloads`.
+`Enter` open a folder / choose the file, `Space` mark several files, `Bksp` parent folder, `.` show hidden files, `~` home folder, `Q` send the file from your phone instead (web clipboard), `Esc` cancel.
+`Alt+U` opens the same list when no upload is waiting; the chosen file is dropped on the page under the pointer (for drop zones such as "Drag files here").
 
 #### Typing into a page
 
@@ -168,7 +178,8 @@ The menu also has **Copy link under pointer** and **Copy page URL**.
 
 The clipboard is **shared with zeroterm** (same store, `~/.local/share/zeroterm/clip`), so text copied in the browser can be pasted in the terminal with Alt+V and the other way round. `ztcopy` / `ztpaste` work with it too.
 
-**Web clipboard:** press `Alt+Q`, scan the QR code with a phone on the same Wi-Fi. The page lets you send text from the phone to the device clipboard, copy device clipboard entries to the phone, or **type straight into the focused field of the page** (handy for passwords and long links). `Esc` closes the QR screen and the server keeps running (`WEB` in the top bar); `X` on the QR screen or **Stop web clipboard** in the menu stops it. It stops by itself after 10 minutes without page activity. Port 8090 (8091-8099 if taken). Needs `libqrencode4` for the QR picture.
+**Web clipboard:** press `Alt+Q`, scan the QR code with a phone on the same Wi-Fi. The page lets you send text from the phone to the device clipboard, copy device clipboard entries to the phone, or **type straight into the focused field of the page** (handy for passwords and long links).
+It can also **send files** (tap to choose, or drag and drop them onto the page from a computer, up to 1 GB each). Files are saved in `~/Downloads`. **Send to device** also attaches them to a page that is waiting for a file (the phone page says so); **Drop on page at pointer** drops them on the page under the pointer. The **Downloads on the device** list lets you save any file from `~/Downloads` (for example something the browser just downloaded) to the phone. `Esc` closes the QR screen and the server keeps running (`WEB` in the top bar); `X` on the QR screen or **Stop web clipboard** in the menu stops it. It stops by itself after 10 minutes without page activity. Port 8090 (8091-8099 if taken). Needs `libqrencode4` for the QR picture.
 
 #### View
 
@@ -332,8 +343,18 @@ chmod +x ~/.local/bin/yt-dlp
 | `Shift+Enter` | mở link dưới con trỏ ở tab mới |
 | `I` | click rồi gõ chữ vào ô (ô tìm kiếm, form) |
 | `Esc` | thôi gõ / đóng danh sách / dừng tải trang |
+| `Alt+D` | kéo thả: giữ nút chuột, di con trỏ, `Enter` thả, `Esc` huỷ |
+| `Alt+U` | chọn một tệp rồi thả vào trang tại vị trí con trỏ |
 
 Đẩy con trỏ chạm mép màn hình thì trang tự cuộn tiếp.
+
+**Kéo thả** dùng được với thanh trượt, bản đồ, danh sách sắp xếp và kéo thả HTML thông thường. Thanh trên hiện **DRAG**; con trỏ chuyển màu xanh dương khi trang đã bắt đầu kéo thật.
+
+#### Tải tệp lên (upload)
+
+Khi trang yêu cầu chọn tệp (nút "Upload" / "Chọn tệp"), một danh sách tệp hiện ra thay cho hộp thoại, bắt đầu ở `~/Downloads`.
+`Enter` mở thư mục / chọn tệp, `Space` đánh dấu nhiều tệp, `Bksp` lên thư mục cha, `.` hiện tệp ẩn, `~` thư mục nhà, `Q` gửi tệp từ điện thoại (web clipboard), `Esc` huỷ.
+`Alt+U` mở cùng danh sách khi không có ô upload nào đang chờ; tệp được chọn sẽ thả vào trang tại con trỏ (cho các vùng "Kéo tệp vào đây").
 
 #### Gõ chữ vào trang
 
@@ -398,7 +419,8 @@ Menu còn có **Copy link under pointer** (copy link dưới con trỏ) và **Co
 
 Clipboard **dùng chung với zeroterm** (cùng kho `~/.local/share/zeroterm/clip`): copy trong trình duyệt rồi Alt+V trong terminal, và ngược lại. `ztcopy` / `ztpaste` cũng dùng chung.
 
-**Web clipboard:** bấm `Alt+Q`, quét mã QR bằng điện thoại cùng mạng Wi-Fi. Trang web cho phép gửi chữ từ điện thoại vào clipboard của máy, copy các mục clipboard về điện thoại, hoặc **gõ thẳng vào ô đang nhập của trang** (tiện cho mật khẩu, link dài). `Esc` đóng màn hình QR, server vẫn chạy (chữ `WEB` trên thanh trên cùng); bấm `X` ở màn hình QR hoặc **Stop web clipboard** trong menu để tắt. Tự tắt sau 10 phút không dùng. Cổng 8090 (8091-8099 nếu bị chiếm). Cần `libqrencode4` để vẽ mã QR.
+**Web clipboard:** bấm `Alt+Q`, quét mã QR bằng điện thoại cùng mạng Wi-Fi. Trang web cho phép gửi chữ từ điện thoại vào clipboard của máy, copy các mục clipboard về điện thoại, hoặc **gõ thẳng vào ô đang nhập của trang** (tiện cho mật khẩu, link dài).
+Trang cũng **gửi được tệp** (chạm để chọn, hoặc kéo thả tệp vào trang từ máy tính, tối đa 1 GB mỗi tệp). Tệp được lưu vào `~/Downloads`. **Gửi lên thiết bị** còn tự đính kèm vào trang đang chờ tệp (trang trên điện thoại có báo); **Thả vào trang tại con trỏ** thả tệp vào trang ngay dưới con trỏ. Danh sách **Tệp đã tải trên thiết bị** cho phép lưu bất kỳ tệp nào trong `~/Downloads` (ví dụ tệp trình duyệt vừa tải) về điện thoại. `Esc` đóng màn hình QR, server vẫn chạy (chữ `WEB` trên thanh trên cùng); bấm `X` ở màn hình QR hoặc **Stop web clipboard** trong menu để tắt. Tự tắt sau 10 phút không dùng. Cổng 8090 (8091-8099 nếu bị chiếm). Cần `libqrencode4` để vẽ mã QR.
 
 #### Hiển thị
 

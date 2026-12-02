@@ -7,6 +7,7 @@
  * ones) keeps a live renderer; the others are stored as URLs. */
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -80,7 +81,7 @@ static int mem_avail_mb(void)
 }
 
 /* ------------------------------------------------------------------ state */
-enum { MODE_NAV, MODE_INSERT, MODE_HINT, MODE_URL, MODE_LIST, MODE_FIND, MODE_DIALOG, MODE_SELECT, MODE_QR };
+enum { MODE_NAV, MODE_INSERT, MODE_HINT, MODE_URL, MODE_LIST, MODE_FIND, MODE_DIALOG, MODE_SELECT, MODE_QR, MODE_DRAG };
 static int mode = MODE_NAV;
 
 #define MAXTABS 24
@@ -124,6 +125,8 @@ static int move_pending;
 static char toast_msg[160];
 static long toast_until;
 static int memmb = -1;
+static char dldir[600];
+const char *zb_dldir(void) { return dldir; }
 static long next_status;
 
 /* ------------------------------------------------------------------ toast */
@@ -391,7 +394,7 @@ static void on_attached(const char *msg, long uid)
     snprintf(t->sess, sizeof t->sess, "%s", sess);
     t->live = 1; t->attaching = 0; t->crashed = 0;
     cdp_call(sess, NULL, 0, "Page.enable", "");
-    cdp_call(sess, NULL, 0, "Page.setInterceptFileChooserDialog", "\"enabled\":false");
+    cdp_call(sess, NULL, 0, "Page.setInterceptFileChooserDialog", "\"enabled\":true");
     apply_metrics(t);
     if (t == T()) { screencast(t, 1); page_have = 0; dirty = 1; }
     else cdp_call(sess, NULL, 0, "Page.setWebLifecycleState", "\"state\":\"frozen\"");
@@ -448,7 +451,7 @@ static void tab_activate(int i)
     if (changed) page_have = 0;
     if (t->live) { apply_metrics(t); screencast(t, 1); }
     else tab_wake(t);
-    if (mode == MODE_INSERT || mode == MODE_SELECT) mode = MODE_NAV;
+    if (mode == MODE_INSERT || mode == MODE_SELECT || mode == MODE_DRAG) mode = MODE_NAV;
     enforce_live_limit();
     if (changed) free_memory(0);
     session_save();
@@ -1337,6 +1340,263 @@ static void draw_qr(void)
     for (int i = 0; i < 6; i++, y += 12) fb_textn(F_SM, tx, y, fb_w, hint[i], 0xAD75, bg);
 }
 
+/* ------------------------------------------------------------------ files: upload and drop
+ * Headless Chromium has no file dialog. We intercept it (Page.fileChooserOpened)
+ * and show our own file list; the chosen files go into the <input type=file>.
+ * Without a waiting input, a file is dropped onto the page under the pointer,
+ * like dragging it from a desktop. Files sent from the phone page land in
+ * ~/Downloads and take the same two routes. */
+static struct { int active, node, multiple; char sess[48]; } fc;    /* the page waits for a file */
+struct fent { char *name; long long size; int dir, mark; };
+static struct fent *fp;
+static int fp_n, fp_drop, fp_hidden;
+static char fp_dir[1024];
+
+static void fp_clear(void)
+{
+    for (int i = 0; i < fp_n; i++) free(fp[i].name);
+    free(fp); fp = NULL; fp_n = 0;
+}
+
+static int fp_cmp(const void *a, const void *b)
+{
+    const struct fent *x = a, *y = b;
+    if (x->dir != y->dir) return y->dir - x->dir;
+    return strcasecmp(x->name, y->name);
+}
+
+static void fp_label(int i, char *out, int n)
+{
+    snprintf(out, n, "%s%s%s", fp[i].mark ? "* " : "", fp[i].name, fp[i].dir ? "/" : "");
+}
+
+static int fp_act(int idx, struct keyev k);
+static void fp_load(const char *dir, const char *focus)
+{
+    char d0[1024];
+    snprintf(d0, sizeof d0, "%s", dir);         /* dir may point into fp_dir */
+    DIR *d = opendir(d0);
+    if (!d) {
+        const char *home = getenv("HOME");
+        ui_toast("Cannot open %s", d0);
+        if (home && strcmp(d0, home)) fp_load(home, NULL);
+        return;
+    }
+    fp_clear();
+    snprintf(fp_dir, sizeof fp_dir, "%s", d0);
+    int cap = 0;
+    struct dirent *e = NULL;
+    for (int first = 1; first || (e = readdir(d)); first = 0) {
+        const char *name = "..";
+        struct stat st = { .st_mode = S_IFDIR };
+        if (first) { if (!strcmp(d0, "/")) continue; }
+        else {
+            name = e->d_name;
+            if (!strcmp(name, ".") || !strcmp(name, "..") || (*name == '.' && !fp_hidden)) continue;
+            char p[2048];
+            snprintf(p, sizeof p, "%s/%s", strcmp(d0, "/") ? d0 : "", name);
+            if (stat(p, &st) < 0 || !(S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) continue;
+        }
+        if (fp_n == cap) {
+            cap = cap ? cap * 2 : 64;
+            struct fent *nf = realloc(fp, cap * sizeof *fp);
+            if (!nf) break;
+            fp = nf;
+        }
+        fp[fp_n++] = (struct fent){ xstrdup(name), S_ISDIR(st.st_mode) ? 0 : st.st_size, S_ISDIR(st.st_mode), 0 };
+        if (fp_n >= 3000) break;
+    }
+    closedir(d);
+    int up = fp_n && !strcmp(fp[0].name, "..");
+    qsort(fp + up, fp_n - up, sizeof *fp, fp_cmp);
+
+    char title[96], shown[1024];
+    const char *home = getenv("HOME");
+    int hl = home ? strlen(home) : 0;
+    if (hl > 1 && !strncmp(d0, home, hl) && (!d0[hl] || d0[hl] == '/')) snprintf(shown, sizeof shown, "~%s", d0 + hl);
+    else snprintf(shown, sizeof shown, "%s", d0);
+    snprintf(title, sizeof title, "%s %.80s", fp_drop ? "Drop on page:" : fc.multiple ? "Upload files:" : "Upload file:", shown);
+    list_open(title, fp_n, fp_act, "Enter pick  Space mark  Bksp up  . hidden  Q from phone  Esc");
+    for (int i = 0; i < fp_n; i++) {
+        char lab[600], r[24] = "";
+        fp_label(i, lab, sizeof lab);
+        long long s = fp[i].size;
+        if (!fp[i].dir) {
+            if (s < 1024) snprintf(r, sizeof r, "%lld B", s);
+            else if (s < 1024 * 1024) snprintf(r, sizeof r, "%lld K", s / 1024);
+            else snprintf(r, sizeof r, "%.1f M", s / 1048576.0);
+        }
+        list_add(lab, r);
+        if (focus && !strcmp(fp[i].name, focus)) L.sel = i;
+    }
+    if (L.sel >= list_rows()) L.top = L.sel - list_rows() / 2;
+}
+
+static void files_open(void)
+{
+    if (!S()) { ui_toast("No page"); return; }
+    fp_drop = !fc.active;
+    fp_load(*fp_dir ? fp_dir : dldir, NULL);
+    if (fp_drop && mode == MODE_LIST) ui_toast("Pick a file to drop where the pointer is");
+}
+
+/* files picked here or uploaded from the phone: 1 = attached to the waiting
+ * input, 2 = dropped onto the page, 0 = nothing to do (kept in ~/Downloads) */
+static int files_apply(int drop, const char *const *paths, int n)
+{
+    if (n <= 0 || (!drop && !fc.active) || (drop && !S())) return 0;
+    if (!drop && !fc.multiple) n = 1;
+    size_t cap = 16;
+    for (int i = 0; i < n; i++) cap += strlen(paths[i]) * 6 + 4;
+    char *arr = malloc(cap);
+    if (!arr) return 0;
+    int len = 0;
+    for (int i = 0; i < n; i++) {
+        if (i) arr[len++] = ',';
+        len = js_esc(arr, len, cap, paths[i]);
+    }
+    arr[len] = 0;
+    const char *base = strrchr(paths[0], '/');
+    base = base ? base + 1 : paths[0];
+    int r;
+    if (!drop) {
+        cdp_call(fc.sess, NULL, 0, "DOM.setFileInputFiles", "\"files\":[%s],\"backendNodeId\":%d", arr, fc.node);
+        fc.active = 0;
+        r = 1;
+        if (n > 1) ui_toast("Attached %d files", n); else ui_toast("Attached %s", base);
+    } else {
+        static const char *const steps[] = { "dragEnter", "dragOver", "drop" };
+        for (int i = 0; i < 3; i++)
+            cdp_call(S(), NULL, 0, "Input.dispatchDragEvent",
+                     "\"type\":\"%s\",\"x\":%.1f,\"y\":%.1f,\"data\":{\"items\":[],\"files\":[%s],\"dragOperationsMask\":1}",
+                     steps[i], cssx(cx), cssy(cy), arr);
+        r = 2;
+        if (n > 1) ui_toast("Dropped %d files on the page", n); else ui_toast("Dropped %s on the page", base);
+    }
+    free(arr);
+    return r;
+}
+
+int http_files(int drop, const char *const *paths, int n) { return files_apply(drop, paths, n); }
+int http_chooser(void) { return fc.active; }
+
+static int fp_act(int idx, struct keyev k)
+{
+    int c = k.key;
+    char path[2048];
+    if (c == '.') { fp_hidden = !fp_hidden; fp_load(fp_dir, NULL); return 0; }
+    if (c == '~') { const char *h = getenv("HOME"); if (h) fp_load(h, NULL); return 0; }
+    if (c == 'q' || c == 'Q') { fp_clear(); mode = MODE_NAV; qr_show(); return 1; }
+    if (c == 127 || c == '\b' || c == 'h' || c == K_LEFT) {
+        if (!strcmp(fp_dir, "/")) return 0;
+        char *sl = strrchr(fp_dir, '/'), base[256];
+        snprintf(base, sizeof base, "%s", sl ? sl + 1 : "");
+        snprintf(path, sizeof path, "%.*s", sl && sl != fp_dir ? (int)(sl - fp_dir) : 1, fp_dir);
+        fp_load(path, base);
+        return 0;
+    }
+    if (idx >= fp_n) return 0;
+    if (c == ' ' && !fp[idx].dir) {
+        fp[idx].mark = !fp[idx].mark;
+        char lab[600];
+        fp_label(idx, lab, sizeof lab);
+        free(L.items[idx]);
+        L.items[idx] = xstrdup(lab);
+        if (L.sel < L.n - 1) L.sel++;
+        return 0;
+    }
+    if (c != '\r' && c != 'l' && c != K_RIGHT) return 0;
+    if (fp[idx].dir) {
+        if (!strcmp(fp[idx].name, "..")) { struct keyev b = { 127, 0 }; return fp_act(idx, b); }
+        snprintf(path, sizeof path, "%s/%s", strcmp(fp_dir, "/") ? fp_dir : "", fp[idx].name);
+        fp_load(path, NULL);
+        return 0;
+    }
+    if (c != '\r') return 0;
+    char *paths[32];
+    int n = 0;
+    for (int i = 0; i < fp_n && n < 32; i++)
+        if (fp[i].mark && asprintf(&paths[n], "%s/%s", fp_dir, fp[i].name) > 0) n++;
+    if (!n && asprintf(&paths[0], "%s/%s", fp_dir, fp[idx].name) > 0) n = 1;
+    int drop = fp_drop;
+    fp_clear();
+    mode = MODE_NAV;
+    files_apply(drop, (const char *const *)paths, n);
+    for (int i = 0; i < n; i++) free(paths[i]);
+    return 1;
+}
+
+/* ------------------------------------------------------------------ drag and drop
+ * Alt+D holds the left button down where the pointer is; moving the pointer
+ * drags (sliders, maps, sortable lists, ...), Enter releases it. Native HTML5
+ * drags are intercepted by Chromium (Input.dragIntercepted) and replayed with
+ * drag events, because headless Chromium has no OS drag loop. */
+static struct { int x0, y0; char *data; } drag;
+
+static void drag_mouse(const char *type, int x, int y)
+{
+    if (!S()) return;
+    int moved = !strcmp(type, "mouseMoved"), rel = !strcmp(type, "mouseReleased");
+    cdp_call(S(), NULL, 0, "Input.dispatchMouseEvent",
+             "\"type\":\"%s\",\"x\":%.1f,\"y\":%.1f,\"button\":\"left\",\"buttons\":%d,\"clickCount\":%d,\"pointerType\":\"mouse\"",
+             type, cssx(x), cssy(y), rel ? 0 : 1, moved ? 0 : 1);
+}
+
+static void drag_event(const char *type)
+{
+    if (S() && drag.data)
+        cdp_call(S(), NULL, 0, "Input.dispatchDragEvent", "\"type\":\"%s\",\"x\":%.1f,\"y\":%.1f,\"data\":%s",
+                 type, cssx(cx), cssy(cy), drag.data);
+}
+
+static void drag_start(void)
+{
+    if (!S()) { ui_toast("No page"); return; }
+    free(drag.data); drag.data = NULL;
+    drag.x0 = cx; drag.y0 = cy;
+    mode = MODE_DRAG;
+    cdp_call(S(), NULL, 0, "Input.setInterceptDrags", "\"enabled\":true");
+    drag_mouse("mouseMoved", cx, cy);
+    drag_mouse("mousePressed", cx, cy);
+    ui_toast("DRAG: move the pointer, Enter drop, Esc cancel");
+    dirty = 1;
+}
+
+static void drag_move(void)
+{
+    if (drag.data) drag_event("dragOver");
+    else drag_mouse("mouseMoved", cx, cy);
+}
+
+static void drag_intercepted(const char *p)
+{
+    const char *d = js_get(p, "data");
+    if (!d || mode != MODE_DRAG) return;
+    free(drag.data);
+    drag.data = strndup(d, js_skip(d) - d);
+    drag_event("dragEnter");
+    drag_event("dragOver");
+    dirty = 1;
+}
+
+static void drag_end(int drop)
+{
+    if (drag.data) {
+        if (drop) { drag_event("dragOver"); drag_event("drop"); } else drag_event("dragCancel");
+        drag_mouse("mouseReleased", cx, cy);
+    } else if (drop) {
+        drag_mouse("mouseMoved", cx, cy);
+        drag_mouse("mouseReleased", cx, cy);
+    } else {                                    /* put it back where it was picked up */
+        drag_mouse("mouseMoved", drag.x0, drag.y0);
+        drag_mouse("mouseReleased", drag.x0, drag.y0);
+    }
+    free(drag.data); drag.data = NULL;
+    mode = MODE_NAV;
+    ui_toast(drop ? "Dropped" : "Drag cancelled");
+    dirty = 1;
+}
+
 /* ------------------------------------------------------------------ menus */
 static int tabs_act(int idx, struct keyev k);
 static void tabs_show(void)
@@ -1550,6 +1810,7 @@ static const struct { const char *label, *key; void (*fn)(void); } menu[] = {
     {"New tab", "T", url_new}, {"Tabs", "E", tabs_show}, {"Next tab", "N", next_tab}, {"Previous tab", "P", prev_tab},
     {"Duplicate tab", "", tab_dup}, {"Move tab left", "", tab_left}, {"Move tab right", "", tab_right},
     {"Close tab", "W", closecur}, {"Close other tabs", "", tab_close_others}, {"Reopen closed tab", "Sh+U", reopen_closed},
+    {"Drag and drop (hold, move, drop)", "Alt+D", drag_start}, {"Upload file / drop file on page", "Alt+U", files_open},
     {"Select text (mark + copy)", "V", sel_start}, {"Copy selected text", "Ctrl+C", copy_selection},
     {"Copy link under pointer", "", copy_link}, {"Copy page URL", "", copy_url},
     {"Paste into text field", "Ctrl+V", paste_clip}, {"Clipboard history", "Alt+C", clips_show},
@@ -1600,6 +1861,8 @@ static const char *const help_lines[] = {
     "Enter          click     Shift+Enter: link in new tab",
     "I              click + type into the field",
     "Esc            stop typing / close / stop loading",
+    "Alt+D          drag: hold, move pointer, Enter drop",
+    "Alt+U          upload a file / drop a file on page",
     "-- Scroll --",
     "J K            scroll down / up",
     "H L            scroll left / right",
@@ -1627,6 +1890,7 @@ static const char *const help_lines[] = {
     "Ctrl+C copy selection   Ctrl+V / Alt+V paste",
     "Alt+C clipboard history (Enter paste, O open)",
     "Alt+Q web clipboard: QR for your phone",
+    "      (send text and files from the phone)",
     "Ctrl+V also pastes in the URL and find bars",
     "-- Video player --",
     "Space pause  Z/C -10s/+10s  F/X +-60s  Esc exit",
@@ -1812,6 +2076,24 @@ static void sel_key(struct keyev k)
     dirty = 1;
 }
 
+static void drag_key(struct keyev k)
+{
+    int c = k.key, sh = k.mods & M_SHIFT;
+    double ph = page_h() / scale();
+    if (c >= 'A' && c <= 'Z') { c += 32; sh = 1; }
+    switch (c) {
+    case 'f': case K_UP: move_cursor(0, -1, sh); break;
+    case 'x': case K_DOWN: move_cursor(0, 1, sh); break;
+    case 'z': case K_LEFT: move_cursor(-1, 0, sh); break;
+    case 'c': case K_RIGHT: move_cursor(1, 0, sh); break;
+    case 'j': wheel(0, ph * 0.25); move_pending = 1; break;
+    case 'k': wheel(0, -ph * 0.25); move_pending = 1; break;
+    case '\r': case ' ': drag_end(1); break;
+    case 27: case 'q': drag_end(0); break;
+    }
+    dirty = 1;
+}
+
 static void nav_key(struct keyev k)
 {
     int c = k.key, sh = k.mods & M_SHIFT;
@@ -1822,6 +2104,8 @@ static void nav_key(struct keyev k)
         if (c == 'q') qr_show();
         else if (c == 'v') paste_clip();
         else if (c == 'c') clips_show();
+        else if (c == 'd') drag_start();
+        else if (c == 'u') files_open();
         return;
     }
     if (k.mods & M_CTRL) {
@@ -1904,12 +2188,14 @@ static void handle_key(struct keyev k)
     case MODE_URL: url_key(k); break;
     case MODE_LIST:
         if (k.key == K_HELP) { list_free(); mode = MODE_NAV; dirty = 1; break; }
+        if (k.key == 27 && L.act == fp_act) fp_clear();
         list_key(k);
         break;
     case MODE_FIND: find_key(k); break;
     case MODE_DIALOG: dialog_key(k); break;
     case MODE_SELECT: sel_key(k); break;
     case MODE_QR: qr_key(k); break;
+    case MODE_DRAG: drag_key(k); break;
     }
 }
 
@@ -2043,6 +2329,7 @@ static void on_event(const char *method, const char *msg, const char *sess)
         if (!js_get(fr, "parentId")) {
             js_str(js_get(fr, "url"), t->url, sizeof t->url);
             if (t == T() && mode == MODE_INSERT) mode = MODE_NAV;
+            if (fc.active && !strcmp(fc.sess, sess)) fc.active = 0;
             url_changed(t);
             dirty = 1;
         }
@@ -2064,6 +2351,20 @@ static void on_event(const char *method, const char *msg, const char *sess)
         if (mode == MODE_LIST) list_free();
         mode = MODE_DIALOG;
         dirty = 1;
+    } else if (!strcmp(method, "Page.fileChooserOpened")) {
+        const char *bn = js_get(p, "backendNodeId");
+        char m[24] = "";
+        if (!bn) { ui_toast("This page asks for a file in an unsupported way"); return; }
+        js_str(js_get(p, "mode"), m, sizeof m);
+        fc.active = 1; fc.node = (int)js_num(bn, 0); fc.multiple = !strcmp(m, "selectMultiple");
+        snprintf(fc.sess, sizeof fc.sess, "%s", sess);
+        if (t != T()) tab_activate(t - tabs);
+        if (mode == MODE_DIALOG || mode == MODE_QR || video_active()) return;
+        if (mode == MODE_DRAG) drag_end(0);
+        fp_drop = 0;
+        fp_load(*fp_dir ? fp_dir : dldir, NULL);
+    } else if (!strcmp(method, "Input.dragIntercepted")) {
+        if (t == T()) drag_intercepted(p);
     } else if (!strcmp(method, "Page.javascriptDialogClosed")) {
         if (mode == MODE_DIALOG) { mode = MODE_NAV; dirty = 1; }
     }
@@ -2084,7 +2385,7 @@ static void draw_cursor(void)
     int beam = mode == MODE_INSERT || mode == MODE_SELECT;
     const char *const *bm = beam ? ibeam : arrow;
     int n = beam ? 12 : 15, ox = beam ? -3 : 0, oy = beam ? -6 : 0;
-    uint16_t fill = clk.active ? C_YEL : C_FG;
+    uint16_t fill = clk.active ? C_YEL : mode == MODE_DRAG ? (drag.data ? C_ACC : C_GRN) : C_FG;
     for (int y = 0; y < n; y++)
         for (int x = 0; bm[y][x]; x++)
             if (bm[y][x] != '.') {
@@ -2103,7 +2404,7 @@ static void draw_bar(void)
     snprintf(left, sizeof left, "%d/%d", cur + 1, ntabs);
     int x = fb_textn(F_SM, 2, y, 60, left, C_ACC, C_BAR) + 4;
     /* right side: mode, load state, memory */
-    const char *badge = mode == MODE_INSERT ? "TYPE" : mode == MODE_HINT ? "HINT" : mode == MODE_SELECT ? (sel_mark ? "MARK" : "SEL") : NULL;
+    const char *badge = mode == MODE_INSERT ? "TYPE" : mode == MODE_HINT ? "HINT" : mode == MODE_SELECT ? (sel_mark ? "MARK" : "SEL") : mode == MODE_DRAG ? "DRAG" : NULL;
     static const char spin[] = "|/-\\";
     int sticky = input_sticky();
     snprintf(right, sizeof right, "%s%s%s%s%s%dM", http_running() ? "WEB " : "",
@@ -2113,7 +2414,7 @@ static void draw_bar(void)
     int bw = badge ? text_width(F_SM, badge) + 6 : 0;
     fb_textn(F_SM, fb_w - rw - 2, y, fb_w, right, memmb >= 0 && memmb < 60 ? C_RED : C_DIM, C_BAR);
     if (badge) {
-        fb_fill(fb_w - rw - bw - 4, y + 1, bw - 2, 10, mode == MODE_INSERT ? C_GRN : mode == MODE_SELECT ? C_ACC : C_YEL);
+        fb_fill(fb_w - rw - bw - 4, y + 1, bw - 2, 10, mode == MODE_INSERT || mode == MODE_DRAG ? C_GRN : mode == MODE_SELECT ? C_ACC : C_YEL);
         fb_textn(F_SM, fb_w - rw - bw - 2, y, fb_w, badge, 0x0000, TRANSPARENT);
     }
     int xmax = fb_w - rw - bw - 6;
@@ -2138,6 +2439,7 @@ static void draw_keybar(void)
     if (mode == MODE_INSERT) spec = "Enter:@rsend Esc:done_typing Fn+arrows:move_in_text";
     else if (mode == MODE_HINT) spec = "a-z:type_the_letters_on_a_yellow_tag Bksp:undo Esc:cancel";
     else if (mode == MODE_DIALOG) spec = "Enter:OK Esc:cancel";
+    else if (mode == MODE_DRAG) spec = "FXZC:@m Enter:drop J/K:@s Esc:cancel";
     else if (mode == MODE_SELECT) spec = sel_mark ? "FXZC:extend Enter:copy V:unmark J/K:@s Esc:cancel"
                                                   : "FXZC:@m V:mark W:word P:para A:all Enter:copy Esc";
     else if (t && video_is_url(t->url) && video_available())
@@ -2185,7 +2487,7 @@ static void on_sig(int s) { if (s == SIGCHLD) return; got_sig = s; }
 
 static void on_discover(const char *msg, long ctx) { (void)msg; (void)ctx; }
 static int engine_fails;
-static char profile[600], dldir[600];
+static char profile[600];
 
 static int engine_start(void)
 {
@@ -2207,8 +2509,9 @@ static void tabs_detach_all(int crashed)
         tabs[i].tid[0] = tabs[i].sess[0] = 0;
     }
     pending_creates = 0;
-    clk.active = 0; focus_check_at = 0;
-    if (mode == MODE_HINT || mode == MODE_INSERT || mode == MODE_DIALOG || mode == MODE_SELECT) mode = MODE_NAV;
+    clk.active = 0; focus_check_at = 0; fc.active = 0;
+    free(drag.data); drag.data = NULL;
+    if (mode == MODE_HINT || mode == MODE_INSERT || mode == MODE_DIALOG || mode == MODE_SELECT || mode == MODE_DRAG) mode = MODE_NAV;
     page_have = 0;
 }
 
@@ -2382,8 +2685,8 @@ int main(int argc, char **argv)
         }
         if (move_pending && now - last_move_sent >= 40) {
             move_pending = 0; last_move_sent = now;
-            mouse_ev("mouseMoved", cx, cy, 0);
-            sel_extend();
+            if (mode == MODE_DRAG) drag_move();
+            else { mouse_ev("mouseMoved", cx, cy, 0); sel_extend(); }
         }
         if (now >= next_status) {
             next_status = now + 1000;

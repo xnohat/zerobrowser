@@ -32,7 +32,7 @@ deb: zerobrowser
 	rm -rf build/deb
 	$(MAKE) install DESTDIR=build/deb
 	install -d build/deb/DEBIAN
-	printf 'Package: zerobrowser\nVersion: $(VERSION)\nArchitecture: arm64\nMaintainer: zerobrowser\nDepends: libc6, chromium-headless-shell, libturbojpeg0, ffmpeg\nRecommends: yt-dlp, libqrencode4\nSection: web\nPriority: optional\nDescription: Keyboard web browser for the M5 CardputerZero\n Low-memory browser for a 320x170 screen: Chromium headless engine, keyboard\n pointer, link hints, tabs that sleep when unused, a native video player\n and a QR-linked web clipboard shared with zeroterm.\n' > build/deb/DEBIAN/control
+	printf 'Package: zerobrowser\nVersion: $(VERSION)\nArchitecture: arm64\nMaintainer: zerobrowser\nDepends: libc6, chromium-headless-shell, libturbojpeg0, ffmpeg\nRecommends: yt-dlp, libqrencode4\nSection: web\nPriority: optional\nDescription: Keyboard web browser for the M5 CardputerZero\n Low-memory browser for a 320x170 screen: Chromium headless engine, keyboard\n pointer, link hints, tabs that sleep when unused, a native video player,\n drag and drop, file upload and a QR-linked web clipboard (text and files) shared with zeroterm.\n' > build/deb/DEBIAN/control
 	dpkg-deb --build --root-owner-group build/deb zerobrowser_$(VERSION)_arm64.deb
 
 clean:

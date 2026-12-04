@@ -3,13 +3,13 @@ CFLAGS  ?= -Os -Wall -Wextra -Wno-unused-parameter -Wno-format-zero-length -ffun
 LDFLAGS ?= -Wl,--gc-sections
 VERSION  = $(shell sed -n 's/.*ZB_VERSION "\(.*\)"/\1/p' src/zb.h)
 APPDIR   = /usr/share/APPLaunch
-OBJ      = src/main.o src/cdp.o src/json.o src/img.o src/video.o src/fb.o src/input.o src/wide.o src/fonts.o src/clip.o src/qr.o src/http.o src/vnime.o
+OBJ      = src/main.o src/cdp.o src/json.o src/img.o src/video.o src/fb.o src/input.o src/wide.o src/fonts.o src/clip.o src/qr.o src/http.o
 
 zerobrowser: $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ) -ldl
 	strip $@
 
-src/%.o: src/%.c src/zb.h src/vnime.h src/vnkeys.h
+src/%.o: src/%.c src/zb.h src/vnkeys.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 src/http.o: src/page.h

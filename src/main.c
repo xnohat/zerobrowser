@@ -21,7 +21,6 @@
 #include <time.h>
 #include <unistd.h>
 #include "zb.h"
-#include "vnime.h"
 
 const struct font *F_SM, *F_MD, *F_TINY;
 
@@ -107,8 +106,6 @@ static int zoom_i = ZOOM_DEFAULT;
 static const int zoom_w[] = {240, 280, 320, 360, 412, 480, 600, 800, 980, 1280};
 #define NZOOM (int)(sizeof zoom_w / sizeof zoom_w[0])
 static int fullscreen, max_live = 1, auto_video = 1, keybar = 1;
-static struct vnime ime = { .method = VN_TELEX };     /* Vietnamese input */
-static int ime_on;
 static int ext_ime;          /* vnimed state: 0 off, 1 Telex, 2 VNI */
 
 static void ext_ime_load(void)
@@ -261,8 +258,7 @@ static void settings_save(void)
     path_join(p, sizeof p, cfgdir, "settings");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "zoom=%d\nfullscreen=%d\nmax_live=%d\nauto_video=%d\nkeybar=%d\nhome=%s\nsearch=%s\nime=%s\nvn=%d\n", zoom_i, fullscreen, max_live, auto_video, keybar, home_url, search_url,
-            ime.method == VN_VNI ? "vni" : "telex", ime_on);
+    fprintf(f, "zoom=%d\nfullscreen=%d\nmax_live=%d\nauto_video=%d\nkeybar=%d\nhome=%s\nsearch=%s\n", zoom_i, fullscreen, max_live, auto_video, keybar, home_url, search_url);
     fclose(f);
 }
 
@@ -282,8 +278,6 @@ static void settings_load(void)
         else if (!strcmp(line, "max_live")) { max_live = atoi(v); if (max_live < 1) max_live = 1; if (max_live > 6) max_live = 6; }
         else if (!strcmp(line, "auto_video")) auto_video = atoi(v);
         else if (!strcmp(line, "keybar")) keybar = atoi(v);
-        else if (!strcmp(line, "ime")) ime.method = strcmp(v, "vni") ? VN_TELEX : VN_VNI;
-        else if (!strcmp(line, "vn")) ime_on = atoi(v) != 0;
         else if (!strcmp(line, "home")) snprintf(home_url, sizeof home_url, "%s", v);
         else if (!strcmp(line, "search") && *v) snprintf(search_url, sizeof search_url, "%s", v);
     }
@@ -827,17 +821,6 @@ static void line_bs(struct line *l)
 static int line_key(struct line *l, struct keyev k)
 {
     int c = k.key;
-    if (ime_on && !input_vnimed() && !(k.mods & (M_CTRL | M_ALT)) && c < 0x10000) {
-        char out[4 * VN_MAX];
-        int bs;
-        if (l->fresh) vn_reset(&ime);
-        if (vn_key(&ime, c, &bs, out, sizeof out)) {
-            if (l->fresh) { l->len = l->pos = 0; l->s[0] = 0; l->fresh = 0; }
-            while (bs-- > 0) line_bs(l);
-            line_ins(l, out, strlen(out));
-            return 1;
-        }
-    } else vn_reset(&ime);
     if (c == K_LEFT) { l->fresh = 0; while (l->pos > 0 && (l->s[--l->pos] & 0xC0) == 0x80) {} return 1; }
     if (c == K_RIGHT) { l->fresh = 0; if (l->pos < l->len) { l->pos++; while (l->pos < l->len && (l->s[l->pos] & 0xC0) == 0x80) l->pos++; } return 1; }
     if (c == K_HOME) { l->fresh = 0; l->pos = 0; return 1; }
@@ -1837,8 +1820,6 @@ static void tab_left(void) { tab_move(cur, -1); }
 static void tab_right(void) { tab_move(cur, 1); }
 static void sel_start(void);
 
-static void ime_toggle(void);
-static void ime_method(void);
 static const struct { const char *label, *key; void (*fn)(void); } menu[] = {
     {"Open URL / search", "O", url_cur}, {"Back", "Bksp", back0}, {"Forward", "Sh+Bksp", fwd1}, {"Reload", "R", reload0},
     {"Click a link by letters", "Tab / G", hints0}, {"Find in page", "S", find_open},
@@ -1848,7 +1829,6 @@ static const struct { const char *label, *key; void (*fn)(void); } menu[] = {
     {"Drag and drop (hold, move, drop)", "Alt+D", drag_start}, {"Upload file / drop file on page", "Alt+U", files_open},
     {"Select text (mark + copy)", "V", sel_start}, {"Copy selected text", "Ctrl+C", copy_selection},
     {"Copy link under pointer", "", copy_link}, {"Copy page URL", "", copy_url},
-    {"Vietnamese input on/off", "Alt+Z", ime_toggle}, {"Telex / VNI", "Alt+K", ime_method},
     {"Paste into text field", "Ctrl+V", paste_clip}, {"Clipboard history", "Alt+C", clips_show},
     {"Web clipboard (QR for phone)", "Alt+Q", qr_show}, {"Stop web clipboard", "", web_stop},
     {"Play video in native player", "Y", play_video},
@@ -1881,8 +1861,6 @@ static void menu_show(void)
         if (menu[i].fn == cycle_live) snprintf(r, sizeof r, "%d", max_live);
         else if (menu[i].fn == cycle_search) snprintf(r, sizeof r, "%s", strstr(search_url, "duckduckgo") ? "DDG" : strstr(search_url, "google") ? "Google" : strstr(search_url, "bing") ? "Bing" : "Other");
         else if (menu[i].fn == toggle_autovideo) snprintf(r, sizeof r, "%s", auto_video ? "On" : "Off");
-        else if (menu[i].fn == ime_toggle) snprintf(r, sizeof r, "%s  Alt+Z", ime_on ? "On" : "Off");
-        else if (menu[i].fn == ime_method) snprintf(r, sizeof r, "%s  Alt+K", ime.method == VN_VNI ? "VNI" : "Telex");
         else if (menu[i].fn == toggle_keybar) snprintf(r, sizeof r, "%s", keybar ? "On" : "Off");
         else if (menu[i].fn == toggle_fullscreen) snprintf(r, sizeof r, "%s  A", fullscreen ? "On" : "Off");
         else if (menu[i].fn == qr_show) snprintf(r, sizeof r, "%sAlt+Q", http_running() ? "On  " : "");
@@ -2013,37 +1991,6 @@ static void page_key(struct keyev k)
     cdp_call(s, NULL, 0, "Input.dispatchKeyEvent",
              "\"type\":\"keyUp\",\"key\":\"%s\",\"code\":\"%s\",\"windowsVirtualKeyCode\":%d,\"modifiers\":%d", key, code, vk, mods);
 }
-
-/* Vietnamese input in a page field: Backspace key events, then Input.insertText */
-static void page_type(struct keyev k)
-{
-    char out[4 * VN_MAX], b[sizeof out * 6 + 4];
-    int bs;
-    if (ime_on && !input_vnimed() && S() && !(k.mods & (M_CTRL | M_ALT)) && k.key < 0x10000 && vn_key(&ime, k.key, &bs, out, sizeof out)) {
-        while (bs-- > 0) page_key((struct keyev){ 127, 0 });
-        if (*out) {
-            js_esc(b, 0, sizeof b, out);
-            cdp_call(S(), NULL, 0, "Input.insertText", "\"text\":%s", b);
-        }
-        return;
-    }
-    vn_reset(&ime);
-    page_key(k);
-}
-
-/* Alt+Z turns Vietnamese input on/off, Alt+K switches Telex <-> VNI (and turns it on) */
-static void ime_switch(int method)
-{
-    vn_reset(&ime);
-    if (method) { ime.method = ime.method == VN_VNI ? VN_TELEX : VN_VNI; ime_on = 1; }
-    else ime_on = !ime_on;
-    settings_save();
-    if (ime_on) ui_toast("Vietnamese: %s", ime.method == VN_VNI ? "VNI" : "Telex");
-    else ui_toast("Vietnamese off");
-    dirty = 1;
-}
-static void ime_toggle(void) { ime_switch(0); }
-static void ime_method(void) { ime_switch(1); }
 
 /* ------------------------------------------------------------------ navigation mode keys */
 static long last_dir_ms;
@@ -2244,7 +2191,6 @@ static void nav_key(struct keyev k)
 
 static void handle_key(struct keyev k)
 {
-    static int last_mode = -1;
     if (k.key >= K_VNOFF && k.key <= K_VNVNI) {
         ext_ime = k.key - K_VNOFF;
         if (ext_ime) ui_toast("Vietnamese: %s", ext_ime == 2 ? "VNI" : "Telex");
@@ -2253,10 +2199,8 @@ static void handle_key(struct keyev k)
         return;
     }
     if (video_active()) { video_key(k); return; }
-    if (mode != last_mode) { vn_reset(&ime); last_mode = mode; }
     if ((k.mods & M_ALT) && !(k.mods & M_CTRL) && (k.key == 'z' || k.key == 'Z' || k.key == 'k' || k.key == 'K')) {
-        if (!input_vnimed()) ime_switch(k.key == 'k' || k.key == 'K');     /* else vnimed owns them */
-        return;
+        return;                                     /* vnimed owns Alt+Z / Alt+K */
     }
     if (k.key == K_SHOT || k.key == K_BRUP || k.key == K_BRDN || k.key == K_VOLUP || k.key == K_VOLDN || k.key == K_MUTE)
         return;                                     /* handled by the system */
@@ -2268,7 +2212,7 @@ static void handle_key(struct keyev k)
         else if ((k.mods & (M_CTRL | M_ALT)) && (k.key == 'v' || k.key == 'V')) paste_clip();
         else if ((k.mods & M_CTRL) && (k.key == 'c' || k.key == 'C')) copy_selection();
         else if ((k.mods & M_CTRL) && (k.key == 'x' || k.key == 'X')) { copy_selection(); page_key(k); }
-        else page_type(k);
+        else page_key(k);
         break;
     case MODE_HINT: hint_key(k); break;
     case MODE_URL: url_key(k); break;
@@ -2498,7 +2442,7 @@ static void draw_bar(void)
              t && (t->loading || t->attaching) ? (char[]){spin[(now_ms() / 200) % 4], ' ', 0} : "", memmb);
     int rw = text_width(F_SM, right);
     int bw = badge ? text_width(F_SM, badge) + 6 : 0;
-    int vs = input_vnimed() ? ext_ime : ime_on ? (ime.method == VN_VNI ? 2 : 1) : 0;
+    int vs = input_vnimed() ? ext_ime : 0;
     const char *vn = vs ? (vs == 2 ? "VNI" : "VN") : NULL;
     int vw = vn ? text_width(F_SM, vn) + 6 : 0;
     fb_textn(F_SM, fb_w - rw - 2, y, fb_w, right, memmb >= 0 && memmb < 60 ? C_RED : C_DIM, C_BAR);
@@ -2570,8 +2514,8 @@ static void render(void)
         draw_bar();
         if (mode == MODE_DIALOG) draw_dialog();
     }
-    if ((input_vnimed() ? ext_ime : ime_on) && mode == MODE_URL) {      /* the URL screen has no status bar */
-        const char *lb = (input_vnimed() ? ext_ime == 2 : ime.method == VN_VNI) ? "VNI" : "VN";
+    if (input_vnimed() && ext_ime && mode == MODE_URL) {      /* the URL screen has no status bar */
+        const char *lb = ext_ime == 2 ? "VNI" : "VN";
         int w = text_width(F_SM, lb) + 6;
         fb_fill(fb_w - w, 0, w, 12, 0xC9E7);
         fb_textn(F_SM, fb_w - w + 3, 0, fb_w, lb, 0, TRANSPARENT);

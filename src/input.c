@@ -187,7 +187,10 @@ int input_read(int fd, struct keyev *out, int max)
     for (int i = 0; i < ndev; i++) if (devs[i].fd == fd) d = &devs[i];
     if (!d) return 0;
     for (;;) {
-        ssize_t r = read(fd, ev, sizeof ev);
+        /* each event gives at most one key: never read more than fits, the rest waits for the next poll */
+        int room = max - n < 16 ? max - n : 16;
+        if (room <= 0) break;
+        ssize_t r = read(fd, ev, room * sizeof ev[0]);
         if (r < 0 && errno == EINTR) continue;
         if (r < 0 && errno == EAGAIN) break;
         if (r <= 0) { drop_dev(d); break; }

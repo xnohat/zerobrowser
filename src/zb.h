@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define ZB_VERSION "0.1.9"
+#define ZB_VERSION "0.1.10"
 
 /* ---- fonts (fonts.c, shared with zeroterm) ---- */
 struct font {

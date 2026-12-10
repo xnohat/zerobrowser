@@ -129,6 +129,8 @@ After you click a text field (or press `I`), the top bar shows a green **TYPE** 
 | `Space` / `Shift+Space` | page down / up (also Fn+L / Fn+M) |
 | Fn+K / Fn+N | top / bottom of the page |
 
+While the page scrolls, a thin bar on the right edge shows where you are in the page. It hides again after about a second.
+
 #### Clicking links without the pointer ("hints")
 
 Press `Tab` (or `G`). Every link and button gets a small yellow tag with letters. Type those letters to click. `Shift+G` opens the chosen link in a new tab. `Bksp` erases a letter, and `Esc` cancels.
@@ -382,6 +384,8 @@ Sau khi click vào ô nhập chữ (hoặc bấm `I`), thanh trên hiện nhãn 
 | `H` / `L` | cuộn trái / phải |
 | `Space` / `Shift+Space` | xuống / lên một trang (hoặc Fn+L / Fn+M) |
 | Fn+K / Fn+N | đầu / cuối trang |
+
+Khi trang đang cuộn, một thanh mảnh ở mép phải cho biết bạn đang ở đâu trong trang. Khoảng một giây sau nó tự ẩn.
 
 #### Bấm link bằng chữ cái (không cần con trỏ)
 

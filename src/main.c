@@ -136,6 +136,10 @@ static int move_pending;
 static char toast_msg[160];
 static long toast_until;
 static int memmb = -1;
+/* scroll position of the current tab, for the thin bar on the right edge that
+ * shows for a moment after the page scrolls */
+#define SB_SHOW_MS 1200
+static struct { int uid, again; double y, vh, ch; long until, asked; } sb;
 static char dldir[600];
 const char *zb_dldir(void) { return dldir; }
 static long next_status;
@@ -2247,6 +2251,36 @@ static void url_changed(struct tab *t)
     }
 }
 
+static void on_metrics(const char *msg, long ctx)
+{
+    sb.asked = 0;
+    const char *r = js_get(msg, "result");
+    if (!r || !T() || T()->uid != ctx) return;
+    double y = js_num(js_get(r, "cssVisualViewport.pageY"), 0);
+    double vh = js_num(js_get(r, "cssVisualViewport.clientHeight"), 0);
+    double ch = js_num(js_get(r, "cssContentSize.height"), 0);
+    if (sb.uid == ctx && (y - sb.y > 0.5 || sb.y - y > 0.5)) { sb.until = now_ms() + SB_SHOW_MS; dirty = 1; }
+    sb.uid = (int)ctx; sb.y = y; sb.vh = vh; sb.ch = ch;
+    if (sb.again) {          /* frames came in while we waited: ask for the final position */
+        sb.again = 0; sb.asked = now_ms();
+        cdp_call(T()->sess, on_metrics, ctx, "Page.getLayoutMetrics", "");
+    }
+}
+
+static void draw_scrollbar(void)
+{
+    if (sb.until <= now_ms() || !T() || sb.uid != T()->uid || sb.ch <= sb.vh + 1 || sb.vh <= 0) return;
+    int py = page_y(), ph = page_h();
+    int th = (int)(ph * sb.vh / sb.ch);
+    if (th < 8) th = 8;
+    double f = sb.y / (sb.ch - sb.vh);
+    if (f < 0) f = 0;
+    if (f > 1) f = 1;
+    int ty = py + (int)((ph - th) * f);
+    fb_fill(fb_w - 3, ty, 1, th, 0x0000);        /* dark edge so it shows on white pages */
+    fb_fill(fb_w - 2, ty, 2, th, C_ACC);
+}
+
 static void on_event(const char *method, const char *msg, const char *sess)
 {
     struct tab *t = *sess ? tab_by_sess(sess) : NULL;
@@ -2266,6 +2300,11 @@ static void on_event(const char *method, const char *msg, const char *sess)
             page_have = 1;
             dirty = 1;
         }
+        long now = now_ms();
+        if (!sb.asked || now - sb.asked > 1000) {
+            sb.asked = now;
+            cdp_call(sess, on_metrics, t->uid, "Page.getLayoutMetrics", "");
+        } else sb.again = 1;
         return;
     }
     if (!strcmp(method, "Target.targetInfoChanged") || !strcmp(method, "Target.targetCreated")) {
@@ -2509,6 +2548,7 @@ static void render(void)
             fb_textn(F_SM, 2, fb_h - 12, 40, "Find", C_ACC, C_BAR);
             draw_line(&find_line, 32, fb_h - 12, fb_w - 34, C_FG, C_BG);
         }
+        draw_scrollbar();
         if (mode != MODE_HINT) draw_cursor();
         if (mode != MODE_FIND) draw_keybar();
         draw_bar();
@@ -2686,6 +2726,7 @@ int main(int argc, char **argv)
         if (focus_check_at && focus_check_at - now < to) to = focus_check_at - now;
         if (move_pending && 40 - (now - last_move_sent) < to) to = 40 - (now - last_move_sent);
         if (toast_until > now && toast_until - now < to) to = toast_until - now;
+        if (sb.until > now && sb.until - now < to) to = sb.until - now;
         if (T() && (T()->loading || T()->attaching) && to > 200) to = 200;
         if (video_active()) { int vt = video_timeout(); if (vt >= 0 && vt < to) to = vt; }
         if (to < 0) to = 0;
@@ -2760,6 +2801,7 @@ int main(int argc, char **argv)
         }
         if (now >= next_reap) { next_reap = now + 60000; free_memory(0); }
         if (toast_until && now >= toast_until) { toast_until = 0; dirty = 1; }
+        if (sb.until && now >= sb.until) { sb.until = 0; dirty = 1; }
         if (T() && (T()->loading || T()->attaching) && now - last_render > 200) dirty = 1;
         if (dirty && now - last_render >= 33) render();
     }
